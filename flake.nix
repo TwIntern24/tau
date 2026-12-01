@@ -57,6 +57,7 @@
           sccache
           perf
           nixfmt
+          qbe
         ];
       in
         with pkgs; {

@@ -20,7 +20,7 @@ fn print_array(a: [i64; 16]) {
     puts("]");
 }
 
-/// Swap to integers.
+/// Swap two integers.
 fn swap(l: *i64, r: *i64) {
     let tmp = *l;
     *l = *r;

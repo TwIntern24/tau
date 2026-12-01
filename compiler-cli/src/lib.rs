@@ -34,13 +34,12 @@ use tau_core::{
     context::Context,
     error::{DynResult, FileCache},
     process_file,
-    translator::Translator,
 };
 #[cfg(feature = "c")]
 use tau_generator_c::{CCodeGenerator, CHeaderGenerator};
 use tau_generator_llvm::LlvmCodeGen;
 #[cfg(feature = "qbe")]
-use tau_generator_qbe::QbeEmitter;
+use tau_generator_qbe::QbeCodeGen;
 
 pub mod code_gen;
 pub mod emit_type;
@@ -102,25 +101,25 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
             #[cfg(feature = "qbe")]
             CodeGen::Qbe => {
                 let output = output(&args.out_dir()?, args.output(), "ssa");
-                let mut emitter = QbeEmitter::new();
-                Translator::new(&mut emitter).fold_ast(ast);
-                Ok(fs::write(output, format!("{}", emitter.unfold()))?)
+                let mut codegen = QbeCodeGen::new();
+                codegen.fold_ast(ast);
+                Ok(fs::write(output, format!("{}", codegen.unfold()))?)
             }
             CodeGen::Llvm => {
                 use inkwell::context::Context;
 
                 let context = Context::create();
                 let module = context.create_module(args.module_name().as_str());
-                let mut emitter = LlvmCodeGen::new(&context, &module);
-                emitter.fold_ast(ast)?;
-                emitter.run_passes();
+                let mut codegen = LlvmCodeGen::new(&context, &module);
+                codegen.fold_ast(ast)?;
+                codegen.run_passes();
 
                 let folder = &args.out_dir()?;
                 for emit_type in args.emit() {
                     match emit_type {
                         EmitType::Obj => {
                             let object = output(folder, args.output(), "o");
-                            emitter.write_object_file(&object)?;
+                            codegen.write_object_file(&object)?;
                         }
                         EmitType::LlvmIr => {
                             let output = output(folder, args.output(), "ll");

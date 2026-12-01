@@ -19,7 +19,6 @@
 //! - **Semantic Analyzer** – Performs basic semantic analysis and type checking
 //!   over the ast. If all checks pass, it is guaranteed that the input code is
 //!   semantically valid.
-//! - **Translator** – Lowers the ast to an immediate representation (ir)
 //!
 //! As already noted above, Tau has two ways of representing the input code:
 //!
@@ -29,18 +28,13 @@
 //!   the C code generator directly generate the code from the typed ast.
 //! - **IR** – Immediate representation of the code generator. When the ast is
 //!   folded to the ir, it is expected that the ast is semantically valid and
-//!   all types are resolved. The Translator directly calls the corresponding
-//!   functions of the backend over the Emitter trait.
+//!   all types are resolved.
 //!
 //! This compiler attempts to report errors as good as possible. The compiler
 //! uses codespan reporting for the diagnostics.
 //!
-//! The type system of Tau is currently extremely strict and simple. The type
-//! checker only unifies two types if they have the exact same type. For
-//! example, `1 + 1.0` will raise an error, because the left side is an i64 and
-//! the right side is an f64. It contains only named types, functions, arrays
-//! and pointers. Additionally, the compiler supports bound and unbound type
-//! variables, however they are not fully implemented yet.
+//! The type system of Tau has type inferring and can infer the type of a let
+//! over multiple statements.
 
 use crate::{
     analyzer::SemanticAnalyzer,
@@ -59,10 +53,8 @@ pub mod ast;
 pub mod context;
 pub mod error;
 pub mod header;
-pub mod ir;
 pub mod lexer;
 pub mod parser;
-pub mod translator;
 pub mod type_;
 
 /// Processes a single file with the given context, name of the module, file id

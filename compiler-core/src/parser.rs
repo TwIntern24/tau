@@ -123,7 +123,7 @@ where
             TokenType::Import => self.decl_import(token),
             TokenType::Struct => self.decl_struct(token),
             token_type => error(diagnostic(
-                format!("found {:?} expected declaration", token_type),
+                format!("found {} expected declaration", token_type),
                 &token,
             )),
         }
@@ -595,7 +595,7 @@ where
                         // lhs = self.expr_call(CallLookup::adl(lhs))?;
                         todo!()
                     }
-                    unexpected => unreachable!("Unexpected operator: {:?}", unexpected),
+                    unexpected => unreachable!("Unexpected operator: {}", unexpected),
                 }
             } else if let Some((l_bp, r_bp)) = Parser::<I>::infix_binding_power(op) {
                 // If current binding power is below minimum, we return the left
@@ -628,7 +628,7 @@ where
             TokenType::BracketLeft => self.expr_create_array(next),
             TokenType::If => self.expr_ternary(next),
             x => error(diagnostic(
-                format!("found {:?} expected expression", x),
+                format!("found {} expected expression", x),
                 &next,
             ))?,
         }
@@ -862,7 +862,7 @@ where
             TokenType::Not => 1,
             TokenType::Add | TokenType::Sub => 6,
             TokenType::Ref | TokenType::Star => 14,
-            unexpected => unreachable!("Unexpected operator: {:?}", unexpected),
+            unexpected => unreachable!("Unexpected operator: {}", unexpected),
         }
     }
 
@@ -903,7 +903,7 @@ where
             // The consumed token was not of the expected type
             return error(diagnostic(
                 format!(
-                    "expected {:?} but found {:?}",
+                    "expected {} but found {}",
                     expected.clone(),
                     next.token_type()
                 ),

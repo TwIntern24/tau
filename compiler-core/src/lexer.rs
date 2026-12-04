@@ -90,8 +90,11 @@ impl<'a> Lexer<'a> {
             }
             '/' => {
                 if self.matchc('/') {
-                    while self.is_non_empty() && self.peek().unwrap() != '\n' {
-                        self.advance();
+                    while self.is_non_empty() {
+                        // Comment ends at new line
+                        if self.advance().unwrap() == '\n' {
+                            break;
+                        }
                     }
                     self.skip_space();
                     return self.scan_token();

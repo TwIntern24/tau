@@ -3,9 +3,8 @@ use pretty_assertions::assert_eq;
 use symbol_table::static_symbol;
 use tau_core::{
     ast::{
-        Identifier,
         declaration::{FuncDecl, FuncModifiers, StructDecl},
-        lookup::{CallLookup, Lookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{Literal, Origin},
         prelude::*,
     },
@@ -95,30 +94,24 @@ fn parses_from_lexer() {
                     ),
                     while_(
                         variable(
-                            VarLookup::new(
-                                Identifier::new(
-                                    static_symbol!("a"),
-                                    Source::new(file_id, 182..183),
-                                ),
-                                Lookup::Unqualified,
-                            ),
+                            Path::new(Identifier::new(
+                                static_symbol!("a"),
+                                Source::new(file_id, 182..183),
+                            )),
                             (),
                         ),
                         vec![if_(
                             variable(
-                                VarLookup::new(
-                                    Identifier::new(
-                                        static_symbol!("a"),
-                                        Source::new(file_id, 196..197),
-                                    ),
-                                    Lookup::Unqualified,
-                                ),
+                                Path::new(Identifier::new(
+                                    static_symbol!("a"),
+                                    Source::new(file_id, 196..197),
+                                )),
                                 (),
                             ),
                             vec![break_(Source::new(file_id, 209..215))],
                             Some(vec![return_(
                                 Some(call(
-                                    CallLookup::unqualified(Identifier::new(
+                                    Path::new(Identifier::new(
                                         static_symbol!("call"),
                                         Source::new(file_id, 246..250),
                                     )),

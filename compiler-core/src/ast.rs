@@ -20,7 +20,6 @@ use std::sync::Arc;
 pub mod declaration;
 pub mod expression;
 pub mod identifier;
-pub mod lookup;
 pub mod origin;
 pub mod prelude;
 pub mod statement;

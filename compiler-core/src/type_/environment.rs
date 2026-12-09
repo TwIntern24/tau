@@ -1,5 +1,9 @@
 use crate::{
-    ast::{Location, Unfold, identifier::Identifier, lookup::Lookup, origin::Origin},
+    ast::{
+        Location, Unfold,
+        identifier::{Identifier, Path},
+        origin::Origin,
+    },
     error::{Error, Result, diagnostic, error, label},
     lexer::Source,
     type_::{Typed, prelude::*, uid::UniqueIdGenerator},
@@ -226,11 +230,11 @@ impl Environment {
         &self.module
     }
 
-    pub fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
+    pub(crate) fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
         self.module().find_struct(name)
     }
 
-    pub fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
+    pub(crate) fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
         self.scope_mut()
             .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
             .map_or(Ok(()), |def| {
@@ -241,37 +245,33 @@ impl Environment {
             })
     }
 
-    pub fn find_symbol(&self, lookup: &Lookup, name: &Identifier) -> Result<&TypeDefinition> {
-        match lookup {
-            Lookup::Qualified(path) => {
-                let mut space = self.module() as &dyn Namespace;
-                for name in path {
-                    space = space.find_subspace(name)?;
-                }
-                space.find_symbol(name)
+    pub(crate) fn find_symbol(&self, path: &Path) -> Result<&TypeDefinition> {
+        if path.is_qualified() {
+            let mut space = self.module() as &dyn Namespace;
+            for name in path.subspaces() {
+                space = space.find_subspace(name)?;
             }
-            Lookup::Unqualified => self.module().find_symbol(name),
+            space.find_symbol(path.name())
+        } else {
+            self.module().find_symbol(path.name())
         }
     }
 
-    pub fn find_var(&self, lookup: &Lookup, name: &Identifier) -> Result<&TypeDefinition> {
-        match lookup {
-            Lookup::Qualified(path) => {
-                let mut space = self.module() as &dyn Namespace;
-                for name in path {
-                    space = space.find_subspace(name)?;
-                }
-                space.find_symbol(name)
+    pub(crate) fn find_var(&self, path: &Path) -> Result<&TypeDefinition> {
+        if path.is_qualified() {
+            let mut space = self.module() as &dyn Namespace;
+            for name in path.subspaces() {
+                space = space.find_subspace(name)?;
             }
-            Lookup::Unqualified => {
-                for scope in self.scopes.iter().rev() {
-                    if let Some(value) = scope.get(&name.symbol()) {
-                        return Ok(value);
-                    }
+            space.find_symbol(path.name())
+        } else {
+            for scope in self.scopes.iter().rev() {
+                if let Some(value) = scope.get(&path.name().symbol()) {
+                    return Ok(value);
                 }
+            }
 
-                self.module().find_symbol(name)
-            }
+            self.module().find_symbol(path.name())
         }
     }
 

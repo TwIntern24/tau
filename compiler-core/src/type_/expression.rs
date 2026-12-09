@@ -1,10 +1,10 @@
 use crate::{
     analyzer::SemanticAnalyzer,
     ast::{
-        Identifier, Location, TypedExpr, Unfold,
+        Identifier, Location, TypedExpr,
         expression::{Expr, ExprFolder, ExprKind, TypedExprVisitor},
         fold_vec,
-        lookup::{AdlLookup, CallLookup, VarLookup},
+        identifier::Path,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
         prelude::*,
     },
@@ -230,49 +230,37 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
 
     fn fold_call(
         &mut self,
-        lookup: CallLookup<Self::Type>,
+        path: Path,
         arguments: Vec<Expr<Self::Type>>,
         source: Source,
         _: Self::Type,
     ) -> Self::Output {
-        let mut arguments = fold_vec(arguments, |expr| self.infer(expr))?;
-        let (name, kind) = lookup.unfold();
-        let (lookup, type_def) = match kind {
-            AdlLookup::Lookup(lookup) => {
-                let type_def = self.environment.find_symbol(&lookup, &name)?;
-                let lookup = CallLookup::unqualified(name);
-                (lookup, type_def)
-            }
-            AdlLookup::Adl(callee) => {
-                let callee = self.infer(*callee)?;
-                let _type_ = callee.type_().clone();
-                arguments.insert(0, callee);
-                // TODO: Find fully qualified path from type.
-                todo!()
-            }
-        };
+        let arguments = fold_vec(arguments, |expr| self.infer(expr))?;
+
+        let type_def = self.environment.find_symbol(&path)?;
+
         if let Type::Fn {
             arguments: expected,
             return_,
         } = type_def.kind().as_ref()
         {
             if arguments.len() != expected.len() {
-                return error(diagnostic("argument len differs", &lookup));
+                return error(diagnostic("argument len differs", &path));
             }
             for (i, (t1, t2)) in arguments.iter().zip(expected).enumerate() {
                 unify(t1.type_().clone(), t2.clone()).map_err(|d| {
                     Error::new(
                         d.with_label(label(
                             format!("parameter {} expected type {}", i, t2),
-                            &lookup,
+                            &path,
                         ))
                         .with_label(label(format!("but got {} instead", t1.type_()), t1)),
                     )
                 })?;
             }
-            Ok(call(lookup, arguments, source, return_.clone()))
+            Ok(call(path, arguments, source, return_.clone()))
         } else {
-            error(diagnostic("callee is not a function", &lookup))
+            error(diagnostic("callee is not a function", &path))
         }
     }
 
@@ -370,9 +358,9 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
         Ok(literal(value, type_))
     }
 
-    fn fold_variable(&mut self, lookup: VarLookup, _: Self::Type) -> Self::Output {
-        let origin = self.environment.find_var(lookup.kind(), lookup.name())?;
-        Ok(variable(lookup, link(origin.kind().clone())))
+    fn fold_variable(&mut self, path: Path, _: Self::Type) -> Self::Output {
+        let origin = self.environment.find_var(&path)?;
+        Ok(variable(path, link(origin.kind().clone())))
     }
 }
 
@@ -493,7 +481,7 @@ impl<'a, 'b> TypedExprVisitor<'a> for SemanticAnalyzer<'b> {
 
     fn visit_call(
         &mut self,
-        _: &'a CallLookup<Self::Type>,
+        _: &'a Path,
         arguments: &'a [Expr<Self::Type>],
         _: &'a Source,
         _: &'a Self::Type,
@@ -589,7 +577,7 @@ impl<'a, 'b> TypedExprVisitor<'a> for SemanticAnalyzer<'b> {
         }
     }
 
-    fn visit_variable(&mut self, _: &'a VarLookup, _: &'a Self::Type) -> Self::Output {
+    fn visit_variable(&mut self, _: &'a Path, _: &'a Self::Type) -> Self::Output {
         Ok(())
     }
 }

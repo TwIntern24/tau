@@ -10,9 +10,6 @@ pub enum CodeGen {
     #[default]
     /// Llvm
     Llvm,
-    /// QBE <https://c9x.me/compile/>
-    #[cfg(feature = "qbe")]
-    Qbe,
 }
 
 impl FromStr for CodeGen {
@@ -23,8 +20,6 @@ impl FromStr for CodeGen {
             #[cfg(feature = "c")]
             "c" => Ok(Self::C),
             "llvm" => Ok(Self::Llvm),
-            #[cfg(feature = "qbe")]
-            "qbe" => Ok(Self::Qbe),
             option => Err(format!(
                 "`{option}` doesn't exist, did you mean llvm, c, or qbe?"
             )),

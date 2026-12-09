@@ -1,12 +1,11 @@
 use crate::{
     ast::{
         Location, Unfold, UntypedExpr,
-        identifier::Identifier,
-        lookup::{CallLookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
     },
     lexer::Source,
-    type_::{Typed, Untyped},
+    type_::Typed,
 };
 use std::boxed::Box;
 
@@ -38,6 +37,7 @@ impl Expr<Typed> {
         match self.kind() {
             ExprKind::Unary { type_, .. }
             | ExprKind::Binary { type_, .. }
+            | ExprKind::AdlCall { type_, .. }
             | ExprKind::Call { type_, .. }
             | ExprKind::IndexArray { type_, .. }
             | ExprKind::AccessStruct { type_, .. }
@@ -53,7 +53,8 @@ impl Expr<Typed> {
 impl<T> Location for Expr<T> {
     fn source(&self) -> Source {
         match self.kind() {
-            ExprKind::Call { source, .. }
+            ExprKind::AdlCall { source, .. }
+            | ExprKind::Call { source, .. }
             | ExprKind::IndexArray { source, .. }
             | ExprKind::CreateArray { source, .. }
             | ExprKind::CreateStruct { source, .. }
@@ -74,7 +75,7 @@ impl<T> Location for Expr<T> {
                 ..
             } => start.source().merge(end.source()),
             ExprKind::Literal { literal, .. } => literal.source(),
-            ExprKind::Variable { lookup, .. } => lookup.source(),
+            ExprKind::Variable { name, .. } => name.source(),
         }
     }
 }
@@ -94,9 +95,15 @@ pub enum ExprKind<T> {
         right: Box<Expr<T>>,
         type_: T,
     },
-    Call {
+    AdlCall {
         // lookup(..arguments)
-        lookup: CallLookup<T>,
+        callee: Box<Expr<T>>,
+        arguments: Vec<Expr<T>>,
+        source: Source,
+        type_: T,
+    },
+    Call {
+        path: Path,
         arguments: Vec<Expr<T>>,
         source: Source,
         type_: T,
@@ -136,7 +143,7 @@ pub enum ExprKind<T> {
         type_: T,
     },
     Variable {
-        lookup: VarLookup,
+        name: Path,
         type_: T,
     },
 }
@@ -157,12 +164,13 @@ pub trait UntypedExprVisitor<'a> {
                 right,
                 type_: _,
             } => self.visit_binary(left, operator, right),
+            ExprKind::AdlCall { .. } => unimplemented!(),
             ExprKind::Call {
-                lookup,
+                path,
                 arguments,
                 source,
                 type_: _,
-            } => self.visit_call(lookup, arguments, source),
+            } => self.visit_call(path, arguments, source),
             ExprKind::AccessStruct {
                 left,
                 right,
@@ -192,7 +200,7 @@ pub trait UntypedExprVisitor<'a> {
                 type_: _,
             } => self.visit_ternary(condition, if_branch, else_branch, source),
             ExprKind::Literal { literal, type_: _ } => self.visit_literal(literal),
-            ExprKind::Variable { lookup, type_: _ } => self.visit_variable(lookup),
+            ExprKind::Variable { name, type_: _ } => self.visit_variable(name),
         }
     }
 
@@ -211,7 +219,7 @@ pub trait UntypedExprVisitor<'a> {
 
     fn visit_call(
         &mut self,
-        lookup: &'a CallLookup<Untyped>,
+        path: &'a Path,
         arguments: &'a [UntypedExpr],
         source: &'a Source,
     ) -> Self::Output;
@@ -245,7 +253,7 @@ pub trait UntypedExprVisitor<'a> {
 
     fn visit_literal(&mut self, value: &'a Origin<Literal>) -> Self::Output;
 
-    fn visit_variable(&mut self, lookup: &'a VarLookup) -> Self::Output;
+    fn visit_variable(&mut self, name: &'a Path) -> Self::Output;
 }
 
 pub trait TypedExprVisitor<'a> {
@@ -274,12 +282,13 @@ pub trait TypedExprVisitor<'a> {
                 source,
                 type_,
             } => self.visit_index_array(object, index, source, type_),
+            ExprKind::AdlCall { .. } => unimplemented!(),
             ExprKind::Call {
-                lookup,
+                path,
                 arguments,
                 source,
                 type_,
-            } => self.visit_call(lookup, arguments, source, type_),
+            } => self.visit_call(path, arguments, source, type_),
             ExprKind::CreateArray {
                 fields,
                 source,
@@ -298,7 +307,7 @@ pub trait TypedExprVisitor<'a> {
                 type_,
             } => self.visit_ternary(condition, if_branch, else_branch, source, type_),
             ExprKind::Literal { literal, type_ } => self.visit_literal(literal, type_),
-            ExprKind::Variable { lookup, type_ } => self.visit_variable(lookup, type_),
+            ExprKind::Variable { name, type_ } => self.visit_variable(name, type_),
         }
     }
 
@@ -334,7 +343,7 @@ pub trait TypedExprVisitor<'a> {
 
     fn visit_call(
         &mut self,
-        lookup: &'a CallLookup<Self::Type>,
+        path: &'a Path,
         arguments: &'a [Expr<Self::Type>],
         source: &'a Source,
         type_: &'a Self::Type,
@@ -365,7 +374,7 @@ pub trait TypedExprVisitor<'a> {
 
     fn visit_literal(&mut self, value: &'a Origin<Literal>, type_: &'a Self::Type) -> Self::Output;
 
-    fn visit_variable(&mut self, lookup: &'a VarLookup, type_: &'a Self::Type) -> Self::Output;
+    fn visit_variable(&mut self, path: &'a Path, type_: &'a Self::Type) -> Self::Output;
 }
 
 pub trait ExprFolder {
@@ -394,12 +403,13 @@ pub trait ExprFolder {
                 source,
                 type_,
             } => self.fold_index_array(*object, *index, source, type_),
+            ExprKind::AdlCall { .. } => unimplemented!(),
             ExprKind::Call {
-                lookup,
+                path,
                 arguments,
                 source,
                 type_,
-            } => self.fold_call(lookup, arguments, source, type_),
+            } => self.fold_call(path, arguments, source, type_),
             ExprKind::CreateArray {
                 fields,
                 source,
@@ -418,7 +428,7 @@ pub trait ExprFolder {
                 type_,
             } => self.fold_ternary(*condition, *if_branch, *else_branch, source, type_),
             ExprKind::Literal { literal, type_ } => self.fold_literal(literal, type_),
-            ExprKind::Variable { lookup, type_ } => self.fold_variable(lookup, type_),
+            ExprKind::Variable { name, type_ } => self.fold_variable(name, type_),
         }
     }
 
@@ -454,7 +464,7 @@ pub trait ExprFolder {
 
     fn fold_call(
         &mut self,
-        lookup: CallLookup<Self::Type>,
+        path: Path,
         arguments: Vec<Expr<Self::Type>>,
         source: Source,
         type_: Self::Type,
@@ -485,5 +495,5 @@ pub trait ExprFolder {
 
     fn fold_literal(&mut self, value: Origin<Literal>, type_: Self::Type) -> Self::Output;
 
-    fn fold_variable(&mut self, lookup: VarLookup, type_: Self::Type) -> Self::Output;
+    fn fold_variable(&mut self, path: Path, type_: Self::Type) -> Self::Output;
 }

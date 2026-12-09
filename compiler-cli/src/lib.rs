@@ -30,17 +30,13 @@ use std::{
     time::Instant,
 };
 use tau_core::{
-    ast::Unfold,
     context::Context,
     error::{DynResult, FileCache},
     process_file,
-    translator::Translator,
 };
 #[cfg(feature = "c")]
 use tau_generator_c::{CCodeGenerator, CHeaderGenerator};
 use tau_generator_llvm::LlvmCodeGen;
-#[cfg(feature = "qbe")]
-use tau_generator_qbe::QbeEmitter;
 
 pub mod code_gen;
 pub mod emit_type;
@@ -98,13 +94,6 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
                 CHeaderGenerator.transpile(&ast, &header_output)?;
                 let code_output = output(folder, args.output(), "c");
                 CCodeGenerator::new().transpile(&ast, &code_output)
-            }
-            #[cfg(feature = "qbe")]
-            CodeGen::Qbe => {
-                let output = output(&args.out_dir()?, args.output(), "ssa");
-                let mut emitter = QbeEmitter::new();
-                Translator::new(&mut emitter).fold_ast(ast);
-                Ok(fs::write(output, format!("{}", emitter.unfold()))?)
             }
             CodeGen::Llvm => {
                 use inkwell::context::Context;

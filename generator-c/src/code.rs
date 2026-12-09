@@ -7,8 +7,7 @@ use tau_core::{
         TypedAst, TypedStmt,
         declaration::{DeclVisitor, FuncDecl, StructDecl},
         expression::{Expr, TypedExprVisitor},
-        identifier::Identifier,
-        lookup::{CallLookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
         statement::{Stmt, StmtVisitor},
     },
@@ -143,12 +142,12 @@ impl<'a> TypedExprVisitor<'a> for CCodeGenerator {
 
     fn visit_call(
         &mut self,
-        lookup: &'a CallLookup<Self::Type>,
+        path: &'a Path,
         arguments: &'a [Expr<Self::Type>],
         _: &'a Source,
         _: &Self::Type,
     ) -> CSourceCode {
-        let name = lookup.name().symbol();
+        let name = path.name().symbol();
         let arguments = arguments
             .iter()
             .map(|x| format!("{}", self.visit_expr(x)))
@@ -213,8 +212,8 @@ impl<'a> TypedExprVisitor<'a> for CCodeGenerator {
         .into()
     }
 
-    fn visit_variable(&mut self, lookup: &VarLookup, _: &Self::Type) -> CSourceCode {
-        lookup.name().into()
+    fn visit_variable(&mut self, name: &Path, _: &Self::Type) -> CSourceCode {
+        name.name().into()
     }
 }
 

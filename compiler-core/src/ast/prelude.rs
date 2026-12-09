@@ -2,8 +2,7 @@ use crate::{
     ast::{
         declaration::{Decl, DeclKind, FuncDecl, StructDecl},
         expression::{Expr, ExprKind},
-        identifier::Identifier,
-        lookup::{CallLookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
         statement::{Stmt, StmtKind},
     },
@@ -103,14 +102,9 @@ pub fn binary<T>(left: Expr<T>, operator: Origin<BinaryOp>, right: Expr<T>, type
     })
 }
 
-pub fn call<T>(
-    lookup: CallLookup<T>,
-    arguments: Vec<Expr<T>>,
-    source: Source,
-    type_: T,
-) -> Expr<T> {
+pub fn call<T>(path: Path, arguments: Vec<Expr<T>>, source: Source, type_: T) -> Expr<T> {
     Expr::new(ExprKind::Call {
-        lookup,
+        path,
         arguments,
         source,
         type_,
@@ -174,6 +168,6 @@ pub fn literal<T>(literal: Origin<Literal>, type_: T) -> Expr<T> {
     Expr::new(ExprKind::Literal { literal, type_ })
 }
 
-pub fn variable<T>(lookup: VarLookup, type_: T) -> Expr<T> {
-    Expr::new(ExprKind::Variable { lookup, type_ })
+pub fn variable<T>(name: Path, type_: T) -> Expr<T> {
+    Expr::new(ExprKind::Variable { name, type_ })
 }

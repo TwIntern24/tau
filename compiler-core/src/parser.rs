@@ -4,8 +4,7 @@ use crate::{
     ast::{
         Location, UntypedDecl, UntypedExpr, UntypedStmt,
         declaration::{DeclKind, FuncDecl, FuncModifiers, StructDecl},
-        identifier::Identifier,
-        lookup::{CallLookup, Lookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::Origin,
         prelude::*,
         statement::StmtKind,
@@ -639,13 +638,13 @@ where
         Ok(binary(left, operator, right, ()))
     }
 
-    /// Parses an function call. The lookup is the lambda expression, function
-    /// or associated method that gets called.
+    /// Parses an function call. The path is the qualified or unqualified path
+    /// to the function that gets called.
     ///
     /// ```txt
-    /// lookup "(" (expr ("," expr)*)? ")"
+    /// path "(" (expr ("," expr)*)? ")"
     /// ```
-    fn expr_call(&mut self, lookup: CallLookup<Untyped>) -> Result<UntypedExpr> {
+    fn expr_call(&mut self, path: Path) -> Result<UntypedExpr> {
         let mut arguments = Vec::new();
         while *self.peek()?.token_type() != TokenType::ParenRight {
             arguments.push(self.expr()?);
@@ -654,8 +653,8 @@ where
             }
         }
         let end = self.consume(&TokenType::ParenRight)?;
-        let source = lookup.merge(&end);
-        Ok(call(lookup, arguments, source, ()))
+        let source = path.merge(&end);
+        Ok(call(path, arguments, source, ()))
     }
 
     /// Parses an index array operation.
@@ -745,34 +744,24 @@ where
     fn expr_identifier(&mut self, next: Token) -> Result<UntypedExpr> {
         let start = next.source();
         let name = Identifier::try_from(next)?;
-        let mut path = Vec::new();
+        let mut path = Path::new(name);
 
         loop {
             match *self.peek()?.token_type() {
                 TokenType::BraceLeft => {
-                    break self.expr_create_struct(start, named(name.symbol(), vec![]));
+                    break self.expr_create_struct(start, named(path.name().symbol(), vec![]));
                 }
                 TokenType::ParenLeft => {
                     self.consume(&TokenType::ParenLeft)?;
-                    let lookup = if path.is_empty() {
-                        CallLookup::unqualified(name)
-                    } else {
-                        CallLookup::qualified(name, path)
-                    };
-                    break self.expr_call(lookup);
+                    break self.expr_call(path);
                 }
                 TokenType::Access => {
                     self.consume(&TokenType::Access)?;
                     let name = Identifier::try_from(self.advance()?)?;
-                    path.push(name);
+                    path.join(name);
                 }
                 _ => {
-                    let lookup = if path.is_empty() {
-                        VarLookup::new(name, Lookup::Unqualified)
-                    } else {
-                        VarLookup::new(name, Lookup::Qualified(path))
-                    };
-                    break Ok(variable(lookup, ()));
+                    break Ok(variable(path, ()));
                 }
             }
         }
@@ -799,8 +788,8 @@ where
 
     fn expr_self(&mut self, next: Token) -> Result<UntypedExpr> {
         let name = Identifier::try_from(next)?;
-        let lookup = VarLookup::new(name, Lookup::Unqualified);
-        Ok(variable(lookup, ()))
+        let path = Path::new(name);
+        Ok(variable(path, ()))
     }
 
     fn prefix_binding_power(operator: &TokenType) -> u8 {

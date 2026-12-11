@@ -3,6 +3,7 @@ use pretty_assertions::assert_eq;
 use symbol_table::static_symbol;
 use tau_core::{
     ast::{
+        ast_type::{AstType, AstTypeDecl},
         declaration::{FuncDecl, FuncModifiers, StructDecl},
         identifier::{Identifier, Path},
         origin::{Literal, Origin},
@@ -10,7 +11,7 @@ use tau_core::{
     },
     lexer::{Lexer, Source},
     parser::Parser,
-    type_::prelude::*,
+    type_::Primitive,
 };
 
 #[test]
@@ -45,13 +46,39 @@ fn parses_from_lexer() {
                 vec![
                     (
                         Identifier::new(static_symbol!("ptr"), Source::new(file_id, 26..29)),
-                        ptr(named(static_symbol!("Structure"), vec![]), true),
+                        AstTypeDecl::new(
+                            AstType::Ptr {
+                                type_: Box::new(AstType::Named {
+                                    name: Path::new(Identifier::new(
+                                        static_symbol!("Structure"),
+                                        Source::new(file_id, 32..41),
+                                    )),
+                                }),
+                            },
+                            (),
+                            Source::new(file_id, 31..41),
+                        ),
                     ),
                     (
                         Identifier::new(static_symbol!("array"), Source::new(file_id, 47..52)),
-                        array(
-                            array(array(named(static_symbol!("Structure"), vec![]), 3), 3),
-                            3,
+                        AstTypeDecl::new(
+                            AstType::Array {
+                                type_: Box::new(AstType::Array {
+                                    type_: Box::new(AstType::Array {
+                                        type_: Box::new(AstType::Named {
+                                            name: Path::new(Identifier::new(
+                                                static_symbol!("Structure"),
+                                                Source::new(file_id, 57..66),
+                                            )),
+                                        }),
+                                        size: 3,
+                                    }),
+                                    size: 3,
+                                }),
+                                size: 3,
+                            },
+                            (),
+                            Source::new(file_id, 54..66),
                         ),
                     ),
                 ],
@@ -61,7 +88,11 @@ fn parses_from_lexer() {
         func(
             FuncDecl::new(
                 Identifier::new(static_symbol!("modifiers"), Source::new(file_id, 100..109)),
-                void(),
+                AstTypeDecl::new(
+                    AstType::Primitive(Primitive::Void),
+                    (),
+                    Source::new(file_id, 110..111),
+                ),
                 vec![],
                 vec![],
                 FuncModifiers::new(true, true),
@@ -71,15 +102,42 @@ fn parses_from_lexer() {
         func(
             FuncDecl::new(
                 Identifier::new(static_symbol!("keywords"), Source::new(file_id, 121..129)),
-                named(static_symbol!("T3"), vec![]),
+                AstTypeDecl::new(
+                    AstType::Named {
+                        name: Path::new(Identifier::new(
+                            static_symbol!("T3"),
+                            Source::new(file_id, 149..151),
+                        )),
+                    },
+                    (),
+                    Source::new(file_id, 149..151),
+                ),
                 vec![
                     (
                         Identifier::new(static_symbol!("p1"), Source::new(file_id, 130..132)),
-                        named(static_symbol!("T1"), vec![]),
+                        AstTypeDecl::new(
+                            AstType::Named {
+                                name: Path::new(Identifier::new(
+                                    static_symbol!("T1"),
+                                    Source::new(file_id, 134..136),
+                                )),
+                            },
+                            (),
+                            Source::new(file_id, 134..136),
+                        ),
                     ),
                     (
                         Identifier::new(static_symbol!("p2"), Source::new(file_id, 138..140)),
-                        named(static_symbol!("T2"), vec![]),
+                        AstTypeDecl::new(
+                            AstType::Named {
+                                name: Path::new(Identifier::new(
+                                    static_symbol!("T2"),
+                                    Source::new(file_id, 142..144),
+                                )),
+                            },
+                            (),
+                            Source::new(file_id, 142..144),
+                        ),
                     ),
                 ],
                 vec![
@@ -91,6 +149,7 @@ fn parses_from_lexer() {
                             (),
                         ),
                         Source::new(file_id, 158..170),
+                        (),
                     ),
                     while_(
                         variable(

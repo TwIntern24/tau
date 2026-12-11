@@ -10,6 +10,7 @@ use tau_core::{
         fold_vec,
         identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        prelude::access_struct,
     },
     error::DynResult,
     lexer::Source,
@@ -19,7 +20,7 @@ use tau_core::{
 impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
     /// Obtain the address of an assignable expression.
     fn fold_lvalue(&mut self, expr: Expr<Typed>) -> DynResult<PointerValue<'ctx>> {
-        let kind = expr.unfold();
+        let (kind, _type_) = expr.unfold();
         match kind {
             ExprKind::Variable { name, .. } => {
                 if name.is_qualified() {
@@ -307,11 +308,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         right: Identifier,
         type_: Self::Type,
     ) -> Self::Output {
-        let ptr = self.fold_lvalue(Expr::new(ExprKind::AccessStruct {
-            left: Box::new(left),
-            right,
-            type_: type_.clone(),
-        }))?;
+        let ptr = self.fold_lvalue(access_struct(left, right, type_.clone()))?;
 
         Ok(self
             .builder
@@ -379,7 +376,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         &mut self,
         fields: Vec<Expr<Self::Type>>,
         _: Source,
-        type_: Typed,
+        type_: Self::Type,
     ) -> Self::Output {
         let array_type = self.fold_type(&type_).into_array_type();
 
@@ -399,14 +396,12 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
 
     fn fold_create_struct(
         &mut self,
+        path: Path,
         fields: Vec<(Identifier, Expr<Self::Type>)>,
         _: Source,
-        type_: Typed,
+        _: Self::Type,
     ) -> Self::Output {
-        let struct_name = match type_.as_ref() {
-            Type::Named { name, .. } => name,
-            _ => return Err("Expected struct type".into()),
-        };
+        let struct_name = path.name().symbol();
 
         let struct_type = self
             .module
@@ -416,7 +411,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         let mut aggregate = struct_type.const_zero();
 
         for (name, expr) in fields {
-            let struct_fields = self.structs.get(struct_name).ok_or("Unknown struct")?;
+            let struct_fields = self.structs.get(&struct_name).ok_or("Unknown struct")?;
             let index = *struct_fields
                 .get(&name.symbol())
                 .ok_or("Unknown struct field")?;

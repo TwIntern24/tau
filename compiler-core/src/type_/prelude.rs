@@ -1,6 +1,6 @@
-use crate::type_::{Type, TypeVar};
+use crate::type_::{Primitive, Type, TypeVar};
 use std::sync::{Arc, RwLock};
-use symbol_table::{GlobalSymbol, static_symbol};
+use symbol_table::GlobalSymbol;
 
 pub type Untyped = ();
 pub type Typed = Arc<Type>;
@@ -13,32 +13,32 @@ pub fn named(name: GlobalSymbol, arguments: Vec<Arc<Type>>) -> Arc<Type> {
     Arc::new(Type::Named { name, arguments })
 }
 
-fn native(name: GlobalSymbol) -> Typed {
-    named(name, vec![])
+fn primitive(prim: Primitive) -> Typed {
+    Typed::new(Type::Primitive(prim))
 }
 
 pub fn bool() -> Typed {
-    native(static_symbol!("bool"))
+    primitive(Primitive::Bool)
 }
 
 pub fn u8() -> Typed {
-    native(static_symbol!("u8"))
+    primitive(Primitive::U8)
 }
 
 pub fn i8() -> Typed {
-    native(static_symbol!("i8"))
+    primitive(Primitive::I8)
 }
 
 pub fn usize() -> Typed {
-    native(static_symbol!("usize"))
+    primitive(Primitive::USize)
 }
 
 pub fn void() -> Typed {
-    native(static_symbol!("void"))
+    primitive(Primitive::Void)
 }
 
 pub fn str() -> Typed {
-    native(static_symbol!("str"))
+    primitive(Primitive::Str)
 }
 
 pub fn ptr(inner: Typed, unchecked: bool) -> Typed {
@@ -48,7 +48,7 @@ pub fn ptr(inner: Typed, unchecked: bool) -> Typed {
     })
 }
 
-pub fn array(inner: Typed, size: usize) -> Typed {
+pub fn array(inner: Typed, size: u32) -> Typed {
     Arc::new(Type::Array { type_: inner, size })
 }
 

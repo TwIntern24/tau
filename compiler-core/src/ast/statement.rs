@@ -1,9 +1,7 @@
 use crate::{
-    ast::{Location, Typed, expression::Expr, identifier::Identifier},
+    ast::{Location, ast_type::AstTypeDecl, expression::Expr, identifier::Identifier},
     lexer::Source,
-    type_::Type,
 };
-use std::sync::Arc;
 
 #[derive(PartialEq, Debug)]
 pub struct Stmt<T> {
@@ -34,8 +32,9 @@ pub enum StmtKind<T> {
     },
     Let {
         name: Identifier,
-        declared: Option<Arc<Type>>,
+        declared: Option<AstTypeDecl<T>>,
         initializer: Expr<T>,
+        type_: T,
     },
     Return {
         value: Option<Expr<T>>,
@@ -64,7 +63,8 @@ pub trait StmtVisitor<'a> {
                 name,
                 declared,
                 initializer,
-            } => self.visit_let(name, declared, initializer),
+                type_,
+            } => self.visit_let(name, declared, initializer, type_),
             StmtKind::Return { value } => self.visit_return(value),
             StmtKind::Break => self.visit_break(),
             StmtKind::If {
@@ -82,8 +82,9 @@ pub trait StmtVisitor<'a> {
     fn visit_let(
         &mut self,
         name: &'a Identifier,
-        declared: &'a Option<Typed>,
+        declared: &'a Option<AstTypeDecl<Self::Type>>,
         initializer: &'a Expr<Self::Type>,
+        type_: &'a Self::Type,
     ) -> Self::Output;
 
     fn visit_return(&mut self, value: &'a Option<Expr<Self::Type>>) -> Self::Output;
@@ -118,7 +119,8 @@ pub trait StmtFolder {
                 name,
                 declared,
                 initializer,
-            } => self.fold_let(name, declared, initializer, source),
+                type_,
+            } => self.fold_let(name, declared, initializer, source, type_),
             StmtKind::Return { value } => self.fold_return(value, source),
             StmtKind::Break => self.fold_break(source),
             StmtKind::If {
@@ -136,9 +138,10 @@ pub trait StmtFolder {
     fn fold_let(
         &mut self,
         name: Identifier,
-        declared: Option<Typed>,
+        declared: Option<AstTypeDecl<Self::Type>>,
         initializer: Expr<Self::Type>,
         source: Source,
+        type_: Self::Type,
     ) -> Self::Output;
 
     fn fold_return(&mut self, value: Option<Expr<Self::Type>>, source: Source) -> Self::Output;

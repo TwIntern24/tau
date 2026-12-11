@@ -5,6 +5,7 @@ use std::{fs::File, io::prelude::*};
 use tau_core::{
     ast::{
         TypedAst,
+        ast_type::AstTypeDecl,
         declaration::{DeclVisitor, FuncDecl, StructDecl},
         expression::Expr,
         identifier::Identifier,
@@ -41,7 +42,8 @@ impl CHeaderGenerator {
 }
 
 impl DeclVisitor<'_> for CHeaderGenerator {
-    type Type = Typed;
+    type DeclType = Typed;
+    type ExprType = Typed;
     type Output = CSourceCode;
 
     fn visit_import(&mut self, path: &[Identifier], _: Source) -> CSourceCode {
@@ -53,7 +55,7 @@ impl DeclVisitor<'_> for CHeaderGenerator {
         CSourceCode::from(format!("#include <{path}.hpp>"))
     }
 
-    fn visit_struct(&mut self, structure: &StructDecl, _: Source) -> CSourceCode {
+    fn visit_struct(&mut self, structure: &StructDecl<Self::DeclType>, _: Source) -> CSourceCode {
         let name = CSourceCode::from(&structure.name);
         let fields = structure
             .fields
@@ -62,7 +64,7 @@ impl DeclVisitor<'_> for CHeaderGenerator {
                 let (param_name, param_type) = pair;
                 format!(
                     "\t{} {};",
-                    CSourceCode::from(param_type.as_ref()),
+                    CSourceCode::from(param_type),
                     CSourceCode::from(param_name)
                 )
             })
@@ -71,14 +73,18 @@ impl DeclVisitor<'_> for CHeaderGenerator {
         format!("typedef struct {name} {{\n{fields}\n}} {name};").into()
     }
 
-    fn visit_function(&mut self, function: &FuncDecl<Self::Type>, _: Source) -> CSourceCode {
+    fn visit_function(
+        &mut self,
+        function: &FuncDecl<Self::DeclType, Self::ExprType>,
+        _: Source,
+    ) -> CSourceCode {
         let name = CSourceCode::from(&function.name);
         let extern_ = if function.modifiers.is_extern {
             "extern "
         } else {
             ""
         };
-        let return_type = CSourceCode::from(function.return_type.as_ref());
+        let return_type = CSourceCode::from(function.return_type.resolved());
         let params = visit_vec(
             &function.params,
             |x| format!("{}", CSourceCode::from(x)),
@@ -90,8 +96,8 @@ impl DeclVisitor<'_> for CHeaderGenerator {
     fn visit_const(
         &mut self,
         name: &Identifier,
-        type_: &Typed,
-        _: &Expr<Self::Type>,
+        type_: &AstTypeDecl<Self::DeclType>,
+        _: &Expr<Self::ExprType>,
         _: Source,
     ) -> CSourceCode {
         let name = CSourceCode::from(name);

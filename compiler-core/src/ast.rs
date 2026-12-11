@@ -17,6 +17,7 @@ use crate::{
 };
 use std::sync::Arc;
 
+pub mod ast_type;
 pub mod declaration;
 pub mod expression;
 pub mod identifier;
@@ -93,15 +94,18 @@ pub type UntypedExpr = Expr<Untyped>;
 /// Statement without type information.
 pub type UntypedStmt = Stmt<Untyped>;
 /// Declaration without type information.
-pub type UntypedDecl = Decl<Untyped>;
+pub type UntypedDecl = Decl<Untyped, Untyped>;
 /// AST without type information.
 pub type UntypedAst = Vec<UntypedDecl>;
+
+pub type ResolvedDecl = Decl<Typed, Untyped>;
+pub type ResolvedAst = Vec<ResolvedDecl>;
 
 /// Expression with type information.
 pub type TypedExpr = Expr<Arc<Type>>;
 /// Statement with type information.
 pub type TypedStmt = Stmt<Arc<Type>>;
 /// Declaration with type information.
-pub type TypedDecl = Decl<Arc<Type>>;
+pub type TypedDecl = Decl<Arc<Type>, Typed>;
 /// AST with type information.
 pub type TypedAst = Vec<TypedDecl>;

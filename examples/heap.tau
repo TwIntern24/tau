@@ -39,9 +39,8 @@ fn new() -> List =
   let
     // Tau has (not yet) any null pointers
     empty: *Node = malloc(0);
-    len: usize = 0;
   in
-    List { head=empty, tail=empty, len=len }
+    List { head=empty, tail=empty, len=0 }
 
 /// Creates a new node with the given value on the heap.
 fn node(next: *Node, value: f64) -> *Node {

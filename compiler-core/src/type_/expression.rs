@@ -2,7 +2,7 @@ use crate::{
     analyzer::SemanticAnalyzer,
     ast::{
         Identifier, Location, TypedExpr,
-        expression::{Expr, ExprFolder, ExprKind, TypedExprVisitor},
+        expression::{Expr, ExprFolder, TypedExprVisitor},
         fold_vec,
         identifier::Path,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
@@ -200,16 +200,11 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
                 );
             }
         };
-        let struct_ = match self.environment.find_struct(name) {
-            Some(struct_) => struct_,
-            _ => {
-                return error(
-                    diagnostic("name is not a struct", left.merge(&right))
-                        .with_label(label(format!("object has type {}", left.type_()), &left)),
-                );
-            }
-        };
-        let type_ = struct_.find_associated(&right)?.kind().clone();
+        let struct_ = self
+            .environment
+            .module()
+            .find_struct(&Identifier::new(*name, left.source()))?;
+        let type_ = struct_.find_item(&right)?.kind().clone();
         Ok(access_struct(left, right, type_))
     }
 
@@ -266,54 +261,47 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
 
     fn fold_create_array(
         &mut self,
-        fields: Vec<Expr<Self::Type>>,
+        mut fields: Vec<Expr<Self::Type>>,
         source: Source,
-        type_: Typed,
+        _: Self::Type,
     ) -> Self::Output {
-        if let Type::Array {
-            type_: inner_type,
-            size,
-        } = type_.as_ref()
-        {
-            let fields = {
-                let mut typed_fields = Vec::with_capacity(fields.len());
-                for field in fields {
-                    let field = self.infer_and_unify(field, inner_type.clone())?;
-                    typed_fields.push(field)
-                }
-                typed_fields
-            };
-            if *size < fields.len() {
-                return error(
-                    diagnostic("number of elements exceeds size", source).with_label(label(
-                        format!("expected at most {} elements, got {}", size, fields.len()),
-                        source,
-                    )),
-                );
+        let (fields, type_) = {
+            let size = fields.len();
+            let mut typed_fields = Vec::with_capacity(size);
+            let tail = fields.split_off(1);
+            let head = fields.pop().unwrap();
+            let head = self.infer(head)?;
+            // All elements in an array must have the same type as the first
+            // element.
+            let expected = head.type_().clone();
+            typed_fields.push(head);
+            for field in tail {
+                let field = self.infer_and_unify(field, expected.clone())?;
+                typed_fields.push(field)
             }
-            Ok(TypedExpr::new(ExprKind::CreateArray {
-                fields,
-                source,
-                type_,
-            }))
-        } else {
-            error(diagnostic("not an array type", source))
-        }
+            (typed_fields, array(expected, size as u32))
+        };
+        Ok(create_array(fields, source, type_))
     }
 
     fn fold_create_struct(
         &mut self,
+        path: Path,
         fields: Vec<(Identifier, Expr<Self::Type>)>,
         source: Source,
-        type_: Typed,
+        _: Self::Type,
     ) -> Self::Output {
         let mut folded = Vec::with_capacity(fields.len());
         for (name, expr) in fields {
-            // TODO: check expected type
-            let expr = self.infer(expr)?;
+            // TODO: remove unwrap
+            let struct_interface = self.environment.find_struct(&path).unwrap();
+            let type_def = struct_interface.find_item(&name)?;
+            let expected = type_def.kind().clone();
+            let expr = self.infer_and_unify(expr, expected)?;
             folded.push((name, expr));
         }
-        Ok(create_struct(folded, source, type_))
+        let type_def = self.environment.find_symbol(&path)?;
+        Ok(create_struct(path, folded, source, type_def.kind().clone()))
     }
 
     fn fold_ternary(
@@ -506,6 +494,7 @@ impl<'a, 'b> TypedExprVisitor<'a> for SemanticAnalyzer<'b> {
 
     fn visit_create_struct(
         &mut self,
+        _: &'a Path,
         fields: &'a [(Identifier, Expr<Self::Type>)],
         _: &'a Source,
         _: &'a Typed,

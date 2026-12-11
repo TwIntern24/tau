@@ -1,12 +1,13 @@
 use crate::{
     ast::{
         Location, Unfold,
+        ast_type::AstType,
         identifier::{Identifier, Path},
         origin::Origin,
     },
     error::{Error, Result, diagnostic, error, label},
     lexer::Source,
-    type_::{Typed, prelude::*, uid::UniqueIdGenerator},
+    type_::{Type, Typed, prelude::*, uid::UniqueIdGenerator},
 };
 use std::{collections::HashMap, sync::Arc};
 use symbol_table::GlobalSymbol;
@@ -53,9 +54,21 @@ impl StructInterface {
     }
 
     pub fn find_item(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.items
-            .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("field not found", name)))
+        self.items.get(&name.symbol()).ok_or_else(|| {
+            let message = if self.items.is_empty() {
+                "item not found, struct is empty"
+            } else {
+                let exists = self
+                    .items
+                    .keys()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                &format!("item not found, but the following exists: {}", exists)
+            };
+
+            Error::new(diagnostic(message, name))
+        })
     }
 
     pub fn declare_associated(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
@@ -72,7 +85,7 @@ impl StructInterface {
     pub fn find_associated(&self, name: &Identifier) -> Result<&TypeDefinition> {
         self.associated
             .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("field not found", name)))
+            .ok_or_else(|| Error::new(diagnostic("association not found", name)))
     }
 
     pub fn name(&self) -> &Identifier {
@@ -146,8 +159,10 @@ impl ModuleInterface {
             .map_or(Ok(()), |d| error(diagnostic("struct already exists", &d)))
     }
 
-    pub fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
-        self.structs.get(name)
+    pub fn find_struct(&self, name: &Identifier) -> Result<&StructInterface> {
+        self.structs
+            .get(&name.symbol())
+            .ok_or_else(|| Error::new(diagnostic("struct not found", name)))
     }
 
     pub fn declare_associated(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
@@ -164,7 +179,7 @@ impl ModuleInterface {
     pub fn find_associated(&self, name: &Identifier) -> Result<&TypeDefinition> {
         self.associated
             .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("field not found", name)))
+            .ok_or_else(|| Error::new(diagnostic("association not found", name)))
     }
 
     pub fn name(&self) -> &Identifier {
@@ -193,7 +208,7 @@ pub struct Environment {
     ids: UniqueIdGenerator,
 
     /// The module of the current file.
-    module: Arc<ModuleInterface>,
+    pub(crate) module: Arc<ModuleInterface>,
 
     /// Values defined in the current function
     scopes: Vec<Scope>,
@@ -226,13 +241,19 @@ impl Environment {
         self.scopes.last_mut().expect("scope exists")
     }
 
-    fn module(&self) -> &ModuleInterface {
+    pub(crate) fn module(&self) -> &ModuleInterface {
         &self.module
     }
 
+    pub(crate) fn module_mut(&mut self) -> &mut ModuleInterface {
+        Arc::<ModuleInterface>::get_mut(&mut self.module).expect("No shared value")
+    }
+
+    /*
     pub(crate) fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
         self.module().find_struct(name)
     }
+    */
 
     pub(crate) fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
         self.scope_mut()
@@ -245,6 +266,18 @@ impl Environment {
             })
     }
 
+    pub(crate) fn find_struct(&self, path: &Path) -> Result<&StructInterface> {
+        if path.is_qualified() {
+            let mut space = self.module();
+            for name in path.subspaces() {
+                space = space.find_module(name)?;
+            }
+            space.find_struct(path.name())
+        } else {
+            self.module().find_struct(path.name())
+        }
+    }
+
     pub(crate) fn find_symbol(&self, path: &Path) -> Result<&TypeDefinition> {
         if path.is_qualified() {
             let mut space = self.module() as &dyn Namespace;
@@ -254,6 +287,32 @@ impl Environment {
             space.find_symbol(path.name())
         } else {
             self.module().find_symbol(path.name())
+        }
+    }
+
+    pub(crate) fn find_type(&self, ast_type: &AstType) -> Result<Typed> {
+        match ast_type {
+            AstType::Primitive(primitive) => Ok(Typed::new(Type::Primitive(*primitive))),
+            AstType::Named { name } => Ok(self.find_symbol(&name)?.kind().clone()),
+            AstType::Fn { arguments, return_ } => {
+                let arguments = arguments
+                    .iter()
+                    .map(|a| self.find_type(a))
+                    .collect::<Result<Vec<Typed>>>()?;
+                let return_ = self.find_type(return_.as_ref())?;
+                Ok(Typed::new(Type::Fn { arguments, return_ }))
+            }
+            AstType::Array { type_, size } => {
+                let type_ = self.find_type(type_.as_ref())?;
+                Ok(Typed::new(Type::Array { type_, size: *size }))
+            }
+            AstType::Ptr { type_ } => {
+                let type_ = self.find_type(type_.as_ref())?;
+                Ok(Typed::new(Type::Ptr {
+                    type_,
+                    unchecked: true,
+                }))
+            }
         }
     }
 

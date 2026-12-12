@@ -3,6 +3,7 @@ use inkwell::basic_block::BasicBlock;
 use tau_core::{
     ast::{
         Identifier,
+        ast_type::AstTypeDecl,
         expression::{Expr, ExprFolder},
         fold_vec,
         statement::{Stmt, StmtFolder},
@@ -45,15 +46,15 @@ impl<'a, 'ctx> StmtFolder for LlvmCodeGen<'a, 'ctx> {
     fn fold_let(
         &mut self,
         name: Identifier,
-        declared: Option<Typed>,
+        _: Option<AstTypeDecl<Self::Type>>,
         initializer: Expr<Self::Type>,
         _: Source,
+        type_: Self::Type,
     ) -> Self::Output {
         let name = name.symbol();
 
         let initializer = self.fold_expr(initializer)?;
-        let alloca =
-            self.build_entry_block_alloca(name.as_str(), &declared.expect("type resolved"));
+        let alloca = self.build_entry_block_alloca(name.as_str(), &type_);
         self.builder.build_store(alloca, initializer)?;
         self.variables.insert(name, alloca);
         Ok(())

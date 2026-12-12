@@ -2,7 +2,7 @@
 
 use crate::{
     ast::{
-        TypedAst, TypedExpr, UntypedAst, UntypedExpr, declaration::DeclFolder,
+        ResolvedAst, TypedAst, TypedExpr, UntypedExpr, declaration::DeclFolder,
         expression::ExprFolder, fold_vec,
     },
     error::{Error, Result, label, primary},
@@ -21,7 +21,7 @@ impl<'a> SemanticAnalyzer<'a> {
     }
 
     /// Fold an untyped ast to a typed ast.
-    pub fn fold_ast(&mut self, ast: UntypedAst) -> Result<TypedAst> {
+    pub fn fold_ast(&mut self, ast: ResolvedAst) -> Result<TypedAst> {
         fold_vec(ast, |decl| self.fold_decl(decl))
     }
 

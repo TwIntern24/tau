@@ -3,20 +3,19 @@
 use crate::{
     ast::{
         Location, UntypedDecl, UntypedExpr, UntypedStmt,
+        ast_type::{AstType, AstTypeDecl},
         declaration::{DeclKind, FuncDecl, FuncModifiers, StructDecl},
-        identifier::Identifier,
-        lookup::{CallLookup, Lookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::Origin,
         prelude::*,
         statement::StmtKind,
     },
     error::{Error, Result, diagnostic, error, label},
     lexer::{Source, Token, TokenType},
-    type_::{Type, prelude::*},
+    type_::{prelude::*, primitive::Primitive},
 };
 use codespan_reporting::diagnostic::Diagnostic;
-use std::{iter::Iterator, sync::Arc};
-use symbol_table::GlobalSymbol;
+use std::iter::Iterator;
 
 /// Pratt parser inspired after the following block post:
 /// <https://matklad.github.io/2020/04/13/simple-but-powerful-pratt-parsing.html>
@@ -193,12 +192,14 @@ where
         }
         let open = self.consume(&TokenType::ParenRight)?;
 
-        let return_type = if *with_source(self.peek(), &open)?.token_type() == TokenType::To {
-            self.consume(&TokenType::To)?;
-            self.decl_type()?
-        } else {
-            void()
-        };
+        let return_type = AstTypeDecl::from(
+            if *with_source(self.peek(), &open)?.token_type() == TokenType::To {
+                self.consume(&TokenType::To)?;
+                self.decl_type()?
+            } else {
+                (AstType::Primitive(Primitive::Void), open.source())
+            },
+        );
 
         let (body, end) = if modifiers.is_extern {
             let end = self.consume(&TokenType::Semicolon)?;
@@ -286,52 +287,93 @@ where
         ))
     }
 
-    fn decl_type_def(&mut self) -> Result<(Identifier, Arc<Type>)> {
+    fn decl_type_def(&mut self) -> Result<(Identifier, AstTypeDecl<Untyped>)> {
         let name = Identifier::try_from(self.advance()?)?;
         self.consume(&TokenType::Colon)?;
         let type_def = self.decl_type()?;
-        Ok((name, type_def))
+        Ok((name, AstTypeDecl::from(type_def)))
     }
 
-    fn decl_type(&mut self) -> Result<Arc<Type>> {
+    fn decl_type(&mut self) -> Result<(AstType, Source)> {
         let next = self.advance()?;
         match next.token_type() {
-            TokenType::Star => Ok(Arc::new(Type::Ptr {
-                unchecked: true,
-                type_: self.decl_type()?,
-            })),
+            TokenType::Star => {
+                let (type_, source) = self.decl_type()?;
+                Ok((
+                    AstType::Ptr {
+                        type_: Box::new(type_),
+                    },
+                    next.source().merge(source),
+                ))
+            }
             TokenType::BracketLeft => {
-                let inner = self.decl_type()?;
+                let (inner, source) = self.decl_type()?;
                 self.consume(&TokenType::Semicolon)?;
                 let size = self.advance()?;
                 let size = match size.token_type() {
-                    TokenType::Int(size) => *size as usize,
+                    TokenType::Int(size) => *size as u32,
                     _ => {
                         return error(diagnostic("array size type only accepts ints", size));
                     }
                 };
                 self.consume(&TokenType::BracketRight)?;
-                Ok(array(inner, size))
+                Ok((
+                    AstType::Array {
+                        type_: Box::new(inner),
+                        size,
+                    },
+                    next.source().merge(source),
+                ))
             }
             TokenType::Identifier(_) => {
                 // We may add arguments when we support generics. Until then the
                 // arguments are always empty.
-                Ok(Arc::new(Type::Named {
-                    name: GlobalSymbol::from(Identifier::try_from(next)?),
-                    arguments: vec![],
-                }))
+                let source = next.source();
+                let identifier = Identifier::try_from(next)?;
+                let ast_type = match identifier.symbol().as_str() {
+                    "str" => AstType::Primitive(Primitive::Str),
+                    "bool" => AstType::Primitive(Primitive::Bool),
+                    "void" => AstType::Primitive(Primitive::Void),
+                    "char" => AstType::Primitive(Primitive::Char),
+                    "u8" => AstType::Primitive(Primitive::U8),
+                    "u16" => AstType::Primitive(Primitive::U16),
+                    "u32" => AstType::Primitive(Primitive::U32),
+                    "u64" => AstType::Primitive(Primitive::U64),
+                    "usize" => AstType::Primitive(Primitive::USize),
+                    "i8" => AstType::Primitive(Primitive::I8),
+                    "i16" => AstType::Primitive(Primitive::I16),
+                    "i32" => AstType::Primitive(Primitive::I32),
+                    "i64" => AstType::Primitive(Primitive::I64),
+                    "isize" => AstType::Primitive(Primitive::ISize),
+                    "f32" => AstType::Primitive(Primitive::F32),
+                    "f64" => AstType::Primitive(Primitive::F64),
+                    _ => AstType::Named {
+                        name: Path::new(identifier),
+                    },
+                };
+                Ok((ast_type, source))
             }
             TokenType::ParenLeft => {
-                let mut arguments = vec![self.decl_type()?];
-                while *self.peek()?.token_type() == TokenType::Comma {
+                let mut arguments = Vec::new();
+                while *self.peek()?.token_type() != TokenType::ParenRight {
                     self.consume(&TokenType::Comma)?;
-                    let argument = self.decl_type()?;
+                    let (argument, _) = self.decl_type()?;
                     arguments.push(argument);
+                    if *self.peek()?.token_type() != TokenType::ParenRight {
+                        self.consume(&TokenType::ParenRight)?;
+                    }
                 }
-                self.consume(&TokenType::To)?;
-                let return_ = self.decl_type()?;
                 self.consume(&TokenType::ParenRight)?;
-                Ok(Arc::new(Type::Fn { arguments, return_ }))
+                self.consume(&TokenType::To)?;
+                let (return_, _) = self.decl_type()?;
+                let end = self.consume(&TokenType::ParenRight)?;
+                Ok((
+                    AstType::Fn {
+                        arguments,
+                        return_: Box::new(return_),
+                    },
+                    next.merge(&end),
+                ))
             }
             _ => error(diagnostic("expected a type definition", &next)),
         }
@@ -433,7 +475,7 @@ where
         }
         let declared = if *self.peek()?.token_type() != TokenType::Set {
             self.consume(&TokenType::Colon)?;
-            Some(self.decl_type()?)
+            Some(AstTypeDecl::from(self.decl_type()?))
         } else {
             None
         };
@@ -441,13 +483,12 @@ where
         let initializer = self.expr()?;
         self.consume(&TokenType::Semicolon)?;
         let source = start.merge(&initializer);
-        Ok(UntypedStmt::new(
-            StmtKind::Let {
-                name: Identifier::try_from(name)?,
-                declared,
-                initializer,
-            },
+        Ok(let_(
+            Identifier::try_from(name)?,
+            declared,
+            initializer,
             source,
+            (),
         ))
     }
 
@@ -639,13 +680,13 @@ where
         Ok(binary(left, operator, right, ()))
     }
 
-    /// Parses an function call. The lookup is the lambda expression, function
-    /// or associated method that gets called.
+    /// Parses an function call. The path is the qualified or unqualified path
+    /// to the function that gets called.
     ///
     /// ```txt
-    /// lookup "(" (expr ("," expr)*)? ")"
+    /// path "(" (expr ("," expr)*)? ")"
     /// ```
-    fn expr_call(&mut self, lookup: CallLookup<Untyped>) -> Result<UntypedExpr> {
+    fn expr_call(&mut self, path: Path) -> Result<UntypedExpr> {
         let mut arguments = Vec::new();
         while *self.peek()?.token_type() != TokenType::ParenRight {
             arguments.push(self.expr()?);
@@ -654,8 +695,8 @@ where
             }
         }
         let end = self.consume(&TokenType::ParenRight)?;
-        let source = lookup.merge(&end);
-        Ok(call(lookup, arguments, source, ()))
+        let source = path.merge(&end);
+        Ok(call(path, arguments, source, ()))
     }
 
     /// Parses an index array operation.
@@ -685,11 +726,9 @@ where
     /// Parses an array creation.
     ///
     /// ```txt
-    /// "[" type ";" expr ("," expr)* ","? "]"
+    /// "[" expr ("," expr)* ","? "]"
     /// ```
     fn expr_create_array(&mut self, start: Token) -> Result<UntypedExpr> {
-        let type_ = self.decl_type()?;
-        self.consume(&TokenType::Semicolon)?;
         let mut fields = Vec::new();
         while *self.peek()?.token_type() != TokenType::BracketRight {
             fields.push(self.expr()?);
@@ -697,19 +736,18 @@ where
                 self.consume(&TokenType::Comma)?;
             }
         }
-        let type_ = array(type_, fields.len());
         let end = self.consume(&TokenType::BracketRight)?;
 
         let source = start.merge(&end);
-        Ok(create_array(fields, source, type_))
+        Ok(create_array(fields, source, ()))
     }
 
     /// Parses a struct creation.
     ///
     /// ```txt
-    /// type "{" (name "=" expr)? ("," name "=" expr)* ","? "}"
+    /// path "{" (name "=" expr)? ("," name "=" expr)* ","? "}"
     /// ```
-    fn expr_create_struct(&mut self, start: Source, type_: Typed) -> Result<UntypedExpr> {
+    fn expr_create_struct(&mut self, name: Path) -> Result<UntypedExpr> {
         let current = self.consume(&TokenType::BraceLeft)?;
         let mut fields = Vec::new();
         while *self.peek()?.token_type() != TokenType::BraceRight {
@@ -729,9 +767,9 @@ where
             }
         }
         self.consume(&TokenType::BraceRight)?;
-        let source = start.merge(current.source());
+        let source = name.merge(&current);
 
-        Ok(create_struct(fields, source, type_))
+        Ok(create_struct(name, fields, source, ()))
     }
 
     fn expr_grouping(&mut self) -> Result<UntypedExpr> {
@@ -743,36 +781,25 @@ where
     }
 
     fn expr_identifier(&mut self, next: Token) -> Result<UntypedExpr> {
-        let start = next.source();
         let name = Identifier::try_from(next)?;
-        let mut path = Vec::new();
+        let mut path = Path::new(name);
 
         loop {
             match *self.peek()?.token_type() {
                 TokenType::BraceLeft => {
-                    break self.expr_create_struct(start, named(name.symbol(), vec![]));
+                    break self.expr_create_struct(path);
                 }
                 TokenType::ParenLeft => {
                     self.consume(&TokenType::ParenLeft)?;
-                    let lookup = if path.is_empty() {
-                        CallLookup::unqualified(name)
-                    } else {
-                        CallLookup::qualified(name, path)
-                    };
-                    break self.expr_call(lookup);
+                    break self.expr_call(path);
                 }
                 TokenType::Access => {
                     self.consume(&TokenType::Access)?;
                     let name = Identifier::try_from(self.advance()?)?;
-                    path.push(name);
+                    path.join(name);
                 }
                 _ => {
-                    let lookup = if path.is_empty() {
-                        VarLookup::new(name, Lookup::Unqualified)
-                    } else {
-                        VarLookup::new(name, Lookup::Qualified(path))
-                    };
-                    break Ok(variable(lookup, ()));
+                    break Ok(variable(path, ()));
                 }
             }
         }
@@ -799,8 +826,8 @@ where
 
     fn expr_self(&mut self, next: Token) -> Result<UntypedExpr> {
         let name = Identifier::try_from(next)?;
-        let lookup = VarLookup::new(name, Lookup::Unqualified);
-        Ok(variable(lookup, ()))
+        let path = Path::new(name);
+        Ok(variable(path, ()))
     }
 
     fn prefix_binding_power(operator: &TokenType) -> u8 {

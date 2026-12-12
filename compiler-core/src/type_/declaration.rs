@@ -1,7 +1,8 @@
 use crate::{
     analyzer::SemanticAnalyzer,
     ast::{
-        Identifier, TypedDecl,
+        Identifier, TypedDecl, Unfold,
+        ast_type::AstTypeDecl,
         declaration::{DeclFolder, FuncDecl, StructDecl},
         expression::Expr,
         fold_vec,
@@ -14,26 +15,45 @@ use crate::{
 };
 use std::collections::HashMap;
 
+impl<'a> SemanticAnalyzer<'a> {
+    pub(crate) fn fold_ast_type(
+        &self,
+        ast_type: AstTypeDecl<Untyped>,
+    ) -> Result<AstTypeDecl<Typed>> {
+        let resolved = self.environment.find_type(ast_type.declared())?;
+        let (declared, _, source) = ast_type.unfold();
+        Ok(AstTypeDecl::new(declared, resolved, source))
+    }
+}
+
 impl<'a> DeclFolder for SemanticAnalyzer<'a> {
-    type Type = Untyped;
+    type DeclType = Typed;
+    type ExprType = Untyped;
     type Output = Result<TypedDecl>;
 
     fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output {
         Ok(import(path, source))
     }
 
-    fn fold_struct(&mut self, s: StructDecl, source: Source) -> Self::Output {
-        Ok(struct_(s, source))
+    fn fold_struct(&mut self, s: StructDecl<Self::DeclType>, source: Source) -> Self::Output {
+        let (name, fields) = s.unfold();
+        Ok(struct_(StructDecl::new(name, fields), source))
     }
 
-    fn fold_function(&mut self, f: FuncDecl<Self::Type>, source: Source) -> Self::Output {
-        let (name, return_type, params, body, modifiers) =
-            (f.name, f.return_type, f.params, f.body, f.modifiers);
+    fn fold_function(
+        &mut self,
+        function: FuncDecl<Self::DeclType, Self::ExprType>,
+        source: Source,
+    ) -> Self::Output {
+        let (name, return_type, params, body, modifiers) = function.unfold();
+
         self.environment.begin_scope(HashMap::new());
         for (name, type_) in &params {
-            self.environment.declare_var(name, type_.clone())?
+            self.environment
+                .declare_var(name, type_.resolved().clone())?
         }
-        self.environment.set_return_type(return_type.clone());
+        self.environment
+            .set_return_type(return_type.resolved().clone());
         let body = fold_vec(body, |stmt| self.fold_stmt(stmt))?;
         for stmt in &body {
             self.visit_stmt(stmt)?;
@@ -48,11 +68,11 @@ impl<'a> DeclFolder for SemanticAnalyzer<'a> {
     fn fold_const(
         &mut self,
         name: Identifier,
-        type_: Typed,
-        initializer: Expr<Self::Type>,
+        type_: AstTypeDecl<Self::DeclType>,
+        initializer: Expr<Self::ExprType>,
         source: Source,
     ) -> Self::Output {
-        let initializer = self.infer_and_unify(initializer, type_.clone())?;
+        let initializer = self.infer_and_unify(initializer, type_.resolved().clone())?;
         Ok(const_(name, type_, initializer, source))
     }
 }

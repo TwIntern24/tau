@@ -18,7 +18,7 @@ use tau_core::{
         fold_vec,
     },
     error::DynResult,
-    type_::{Type, TypeVar, Typed},
+    type_::{Primitive, Type, TypeVar, Typed},
 };
 
 mod declaration;
@@ -109,29 +109,31 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
     /// Folds the type into an inkwell basic type.
     fn fold_type(&self, type_: &Typed) -> BasicTypeEnum<'ctx> {
         match type_.as_ref() {
-            Type::Named { name, .. } => match name.as_str() {
-                "bool" => self.context.bool_type().as_basic_type_enum(),
-                "i8" | "u8" => self.context.i8_type().as_basic_type_enum(),
-                "i16" | "u16" => self.context.i16_type().as_basic_type_enum(),
-                "i32" | "u32" => self.context.i32_type().as_basic_type_enum(),
-                "i64" | "u64" => self.context.i64_type().as_basic_type_enum(),
-                "f32" => self.context.f32_type().as_basic_type_enum(),
-                "f64" => self.context.f64_type().as_basic_type_enum(),
-                "usize" => self
+            Type::Primitive(prim) => match prim {
+                Primitive::Bool => self.context.bool_type().as_basic_type_enum(),
+                Primitive::Char | Primitive::I8 | Primitive::U8 => {
+                    self.context.i8_type().as_basic_type_enum()
+                }
+                Primitive::I16 | Primitive::U16 => self.context.i16_type().as_basic_type_enum(),
+                Primitive::I32 | Primitive::U32 => self.context.i32_type().as_basic_type_enum(),
+                Primitive::I64 | Primitive::U64 => self.context.i64_type().as_basic_type_enum(),
+                Primitive::F32 => self.context.f32_type().as_basic_type_enum(),
+                Primitive::F64 => self.context.f64_type().as_basic_type_enum(),
+                Primitive::ISize | Primitive::USize => self
                     .context
                     .ptr_sized_int_type(&self.machine.get_target_data(), None)
                     .as_basic_type_enum(),
                 // pointer to a string slice
-                "str" => {
+                Primitive::Str => {
                     Context::ptr_type(self.context, AddressSpace::default()).as_basic_type_enum()
                 }
-                "void" => panic!("void is not a basic type"),
-                name => self
-                    .module
-                    .get_struct_type(name)
-                    .unwrap_or_else(|| panic!("struct {name} exists"))
-                    .as_basic_type_enum(),
+                Primitive::Void => panic!("void is not a basic type"),
             },
+            Type::Named { name, .. } => self
+                .module
+                .get_struct_type(name.as_str())
+                .unwrap_or_else(|| panic!("struct {name} exists"))
+                .as_basic_type_enum(),
             Type::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => match &*type_var {
                     TypeVar::Unbound { .. } | TypeVar::Generic { .. } => {

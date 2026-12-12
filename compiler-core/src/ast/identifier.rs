@@ -44,3 +44,65 @@ impl From<Identifier> for GlobalSymbol {
         value.name
     }
 }
+
+/// Path to a item, non-empty vec of identifiers.
+///
+/// # Examples
+///
+/// ```txt
+/// module::Struct::member
+/// member
+/// ```
+#[derive(PartialEq, Debug)]
+pub struct Path(Vec<PathSegment>);
+
+impl Path {
+    pub fn new(first: PathSegment) -> Self {
+        Self(vec![first])
+    }
+
+    pub fn join(&mut self, seg: PathSegment) {
+        self.0.push(seg)
+    }
+
+    /// ```txt
+    /// module::Struct::member
+    /// ~~~~~~~~~~~~~~~~~~~~~~
+    /// ```
+    pub fn segments(&self) -> &[PathSegment] {
+        &self.0
+    }
+
+    /// ```txt
+    /// module::Struct::member
+    /// ~~~~~~~~~~~~~~
+    /// ```
+    pub fn subspaces(&self) -> &[PathSegment] {
+        let n = self.0.len().saturating_sub(1);
+        &self.0[..n]
+    }
+
+    /// ```txt
+    /// module::Struct::member
+    ///                 ~~~~~~
+    /// ```
+    pub fn name(&self) -> &PathSegment {
+        self.0.last().unwrap()
+    }
+
+    /// Whether or not this path contains at least one subspaces.
+    pub fn is_qualified(&self) -> bool {
+        self.0.len() > 1
+    }
+}
+
+impl Location for Path {
+    fn source(&self) -> Source {
+        match self.segments().first() {
+            Some(start) => start.source().merge(self.name().source()),
+            None => self.name().source(),
+        }
+    }
+}
+
+pub type PathSegment = Identifier;

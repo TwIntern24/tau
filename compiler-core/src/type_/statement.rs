@@ -2,6 +2,7 @@ use crate::{
     analyzer::SemanticAnalyzer,
     ast::{
         TypedStmt,
+        ast_type::AstTypeDecl,
         expression::{Expr, TypedExprVisitor},
         fold_vec,
         identifier::Identifier,
@@ -25,28 +26,34 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
     fn fold_let(
         &mut self,
         name: Identifier,
-        declared: Option<Typed>,
+        declared: Option<AstTypeDecl<Self::Type>>,
         initializer: Expr<Self::Type>,
         source: Source,
+        _: Self::Type,
     ) -> Self::Output {
         let initializer = self.infer(initializer)?;
-        let type_ = if let Some(declared) = declared {
-            unify(initializer.type_().clone(), declared.clone()).map_err(|d| {
+        let (declared, type_) = if let Some(declared) = declared {
+            let declared = self.fold_ast_type(declared)?;
+            let type_ = initializer.type_().clone();
+            unify(type_.clone(), declared.resolved().clone()).map_err(|d| {
                 Error::new(
                     d.with_label(primary(source))
-                        .with_label(label(format!("declared type was {}", declared), &name))
+                        .with_label(label(
+                            format!("declared type was {}", declared.resolved()),
+                            &name,
+                        ))
                         .with_label(label(
                             format!("initializer has type {}", initializer.type_()),
                             &initializer,
                         )),
                 )
             })?;
-            declared
+            (Some(declared), type_)
         } else {
-            initializer.type_().clone()
+            (None, initializer.type_().clone())
         };
         self.environment.declare_var(&name, type_.clone())?;
-        Ok(let_(name, Some(type_), initializer, source))
+        Ok(let_(name, declared, initializer, source, type_))
     }
 
     fn fold_return(&mut self, value: Option<Expr<Self::Type>>, source: Source) -> Self::Output {
@@ -110,8 +117,9 @@ impl<'a, 'b> StmtVisitor<'a> for SemanticAnalyzer<'b> {
     fn visit_let(
         &mut self,
         _: &'a Identifier,
-        _: &'a Option<Typed>,
+        _: &'a Option<AstTypeDecl<Self::Type>>,
         initializer: &'a Expr<Self::Type>,
+        _: &'a Self::Type,
     ) -> Self::Output {
         self.visit_expr(initializer)
     }

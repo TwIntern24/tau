@@ -20,21 +20,25 @@ use std::{
     ops::Deref,
     sync::{Arc, RwLock},
 };
-use symbol_table::{GlobalSymbol, static_symbol};
+use symbol_table::GlobalSymbol;
 
 pub mod declaration;
 pub mod environment;
 pub mod expression;
 pub mod prelude;
+pub mod primitive;
 pub mod statement;
 pub mod type_var;
 pub mod uid;
 
-pub use crate::type_::prelude::*;
+pub use prelude::*;
+pub use primitive::Primitive;
 pub use type_var::{TypeVar, collapse_links};
 
 #[derive(Clone, Debug)]
 pub enum Type {
+    Primitive(Primitive),
+
     /// A named type such as i32, f64 or a custom type such as Vec.
     /// The type can take other types as generic arguments
     Named {
@@ -58,7 +62,7 @@ pub enum Type {
 
     Array {
         type_: Arc<Type>,
-        size: usize,
+        size: u32,
     },
 
     /// Reference or pointer to another type
@@ -72,9 +76,21 @@ pub enum Type {
 
 impl Type {
     #[must_use]
-    pub fn same_as(&self, other: &Self) -> bool {
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Named { .. }, Self::Fn { .. } | Self::Array { .. } | Self::Ptr { .. }) => false,
+            (
+                Self::Primitive(_),
+                Self::Named { .. } | Self::Fn { .. } | Self::Array { .. } | Self::Ptr { .. },
+            ) => false,
+            (prim @ Self::Primitive(_), Self::Var { type_: lock }) => match lock.try_read() {
+                Ok(type_var) => type_var.deref().same_as_other_type(prim),
+                Err(_) => unreachable!(),
+            },
+            (Self::Primitive(prim), Self::Primitive(other)) => prim == other,
+            (
+                Self::Named { .. },
+                Self::Primitive(_) | Self::Fn { .. } | Self::Array { .. } | Self::Ptr { .. },
+            ) => false,
             (named @ Self::Named { .. }, Self::Var { type_: lock }) => match lock.try_read() {
                 Ok(type_var) => type_var.deref().same_as_other_type(named),
                 Err(_) => unreachable!(),
@@ -105,7 +121,10 @@ impl Type {
                         .zip(other_arguments)
                         .all(|(one, other)| one.same_as(other))
             }
-            (Self::Fn { .. }, Self::Named { .. } | Self::Array { .. } | Self::Ptr { .. }) => false,
+            (
+                Self::Fn { .. },
+                Self::Primitive(_) | Self::Named { .. } | Self::Array { .. } | Self::Ptr { .. },
+            ) => false,
             (function @ Self::Fn { .. }, Self::Var { type_: lock }) => match lock.try_read() {
                 Ok(type_var) => type_var.deref().same_as_other_type(function),
                 Err(_) => unreachable!(),
@@ -128,7 +147,10 @@ impl Type {
                 Ok(type_var) => type_var.deref().same_as_other_type(other),
                 Err(_) => unreachable!(),
             },
-            (Self::Array { .. }, Self::Named { .. } | Self::Fn { .. } | Self::Ptr { .. }) => false,
+            (
+                Self::Array { .. },
+                Self::Primitive(_) | Self::Named { .. } | Self::Fn { .. } | Self::Ptr { .. },
+            ) => false,
             (array @ Self::Array { .. }, Type::Var { type_: lock }) => match lock.try_read() {
                 Ok(type_var) => type_var.deref().same_as_other_type(array),
                 Err(_) => unreachable!(),
@@ -140,7 +162,10 @@ impl Type {
                     size: other_size,
                 },
             ) => type_.same_as(other_type) && size == other_size,
-            (Self::Ptr { .. }, Self::Named { .. } | Self::Fn { .. } | Self::Array { .. }) => false,
+            (
+                Self::Ptr { .. },
+                Self::Primitive(_) | Self::Named { .. } | Self::Fn { .. } | Self::Array { .. },
+            ) => false,
             (ptr @ Self::Ptr { .. }, Type::Var { type_: lock }) => match lock.try_read() {
                 Ok(type_var) => type_var.deref().same_as_other_type(ptr),
                 Err(_) => unreachable!(),
@@ -184,7 +209,7 @@ impl Type {
 
     pub fn is_bool(&self) -> bool {
         match self {
-            Self::Named { name, .. } => *name == static_symbol!("bool"),
+            Self::Primitive(prim) => *prim == Primitive::Bool,
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_bool(),
                 Err(_) => unreachable!(),
@@ -195,9 +220,18 @@ impl Type {
 
     pub fn is_int(&self) -> bool {
         match self {
-            Self::Named { name, .. } => matches!(
-                name.as_str(),
-                "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64"
+            Self::Primitive(prim) => matches!(
+                prim,
+                Primitive::U8
+                    | Primitive::U16
+                    | Primitive::U32
+                    | Primitive::U64
+                    | Primitive::USize
+                    | Primitive::I8
+                    | Primitive::I16
+                    | Primitive::I32
+                    | Primitive::I64
+                    | Primitive::ISize
             ),
 
             Self::Var { type_: lock } => match lock.try_read() {
@@ -210,7 +244,7 @@ impl Type {
 
     pub fn is_float(&self) -> bool {
         match self {
-            Self::Named { name, .. } => matches!(name.as_str(), "f32" | "f64"),
+            Self::Primitive(prim) => matches!(prim, Primitive::F32 | Primitive::F64),
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_float(),
                 Err(_) => unreachable!(),
@@ -221,18 +255,20 @@ impl Type {
 
     pub fn is_number(&self) -> bool {
         match self {
-            Self::Named { name, .. } => matches!(
-                name.as_str(),
-                "u8" | "u16"
-                    | "u32"
-                    | "u64"
-                    | "usize"
-                    | "i8"
-                    | "i16"
-                    | "i32"
-                    | "i64"
-                    | "f32"
-                    | "f64"
+            Self::Primitive(prim) => matches!(
+                prim,
+                Primitive::U8
+                    | Primitive::U16
+                    | Primitive::U32
+                    | Primitive::U64
+                    | Primitive::USize
+                    | Primitive::I8
+                    | Primitive::I16
+                    | Primitive::I32
+                    | Primitive::I64
+                    | Primitive::ISize
+                    | Primitive::F32
+                    | Primitive::F64
             ),
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_number(),
@@ -244,7 +280,7 @@ impl Type {
 
     pub fn is_str(&self) -> bool {
         match self {
-            Self::Named { name, .. } => *name == static_symbol!("str"),
+            Self::Primitive(prim) => *prim == Primitive::Str,
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_str(),
                 Err(_) => unreachable!(),
@@ -266,7 +302,7 @@ impl Type {
 
     pub fn is_void(&self) -> bool {
         match self {
-            Self::Named { name, .. } => *name == static_symbol!("void"),
+            Self::Primitive(prim) => *prim == Primitive::Void,
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_void(),
                 Err(_) => unreachable!(),
@@ -277,23 +313,7 @@ impl Type {
 
     pub fn is_aggregate(&self) -> bool {
         match self {
-            Self::Named { name, .. } => !matches!(
-                name.as_str(),
-                "str"
-                    | "void"
-                    | "bool"
-                    | "u8"
-                    | "u16"
-                    | "u32"
-                    | "u64"
-                    | "usize"
-                    | "i8"
-                    | "i16"
-                    | "i32"
-                    | "i64"
-                    | "f32"
-                    | "f64"
-            ),
+            Self::Named { .. } => true,
             Self::Array { .. } => true,
             Self::Var { type_: lock } => match lock.try_read() {
                 Ok(type_var) => type_var.deref().is_aggregate(),
@@ -307,6 +327,28 @@ impl Type {
 impl fmt::Display for Type {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         match self {
+            Self::Primitive(prim) => write!(
+                formatter,
+                "{}",
+                match prim {
+                    Primitive::Bool => "bool",
+                    Primitive::Char => "char",
+                    Primitive::U8 => "u8",
+                    Primitive::U16 => "u16",
+                    Primitive::U32 => "u32",
+                    Primitive::U64 => "u64",
+                    Primitive::USize => "usize",
+                    Primitive::I8 => "i8",
+                    Primitive::I16 => "i16",
+                    Primitive::I32 => "i32",
+                    Primitive::I64 => "i64",
+                    Primitive::ISize => "isize",
+                    Primitive::F32 => "f32",
+                    Primitive::F64 => "f64",
+                    Primitive::Void => "void",
+                    Primitive::Str => "str",
+                }
+            ),
             Self::Named { name, .. } => write!(formatter, "{}", name),
             Self::Fn { arguments, return_ } => {
                 for argument in arguments {
@@ -382,6 +424,7 @@ pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> 
     }
 
     match (unified.deref(), expected.deref()) {
+        (Type::Primitive(p1), Type::Primitive(p2)) if p1 == p2 => Ok(()),
         (
             Type::Named {
                 name: n1,
@@ -450,6 +493,8 @@ pub fn unify(unified: Typed, expected: Typed) -> Result<(), Diagnostic<FileId>> 
 
 fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), Diagnostic<FileId>> {
     match type_ {
+        Type::Primitive(_) => Ok(()),
+
         Type::Named { arguments, .. } => {
             for argument in arguments {
                 unify_unbound_type(argument, own_id)?;
@@ -487,6 +532,8 @@ fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), Diagnostic<FileId
 
 pub fn generalize(t: Typed) -> Typed {
     match t.deref() {
+        Type::Primitive(_) => t,
+
         Type::Var { type_: lock } => match lock.try_read() {
             Ok(type_var) => match type_var.deref() {
                 TypeVar::Unbound { id } => generic_var(*id),

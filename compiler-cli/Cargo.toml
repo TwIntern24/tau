@@ -15,16 +15,14 @@ keywords = ["tau-lang", "cli"]
 name = "tau_cli"
 
 [features]
-default = ["c", "qbe"]
+default = ["c"]
 c = ["dep:tau-generator-c"]
-qbe = ["dep:tau-generator-qbe"]
 bright-color = ["bpaf/bright-color"]
 dull-color = ["bpaf/dull-color"]
 
 [dependencies]
 tau-lang-core = { workspace = true }
 tau-generator-c = { workspace = true, optional = true }
-tau-generator-qbe = { workspace = true, optional = true }
 tau-generator-llvm = { workspace = true }
 codespan-reporting = { workspace = true }
 inkwell = { workspace = true }

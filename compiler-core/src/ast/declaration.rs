@@ -1,17 +1,28 @@
 use crate::{
-    ast::{Location, Typed, expression::Expr, identifier::Identifier, statement::Stmt},
+    ast::{
+        Location, Unfold, ast_type::AstTypeDecl, expression::Expr, identifier::Identifier,
+        statement::Stmt,
+    },
     lexer::Source,
 };
 
 #[derive(PartialEq, Debug)]
-pub struct StructDecl {
+pub struct StructDecl<T> {
     pub name: Identifier,
-    pub fields: Vec<(Identifier, Typed)>,
+    pub fields: Vec<(Identifier, AstTypeDecl<T>)>,
 }
 
-impl StructDecl {
-    pub fn new(name: Identifier, fields: Vec<(Identifier, Typed)>) -> Self {
+impl<T> StructDecl<T> {
+    pub fn new(name: Identifier, fields: Vec<(Identifier, AstTypeDecl<T>)>) -> Self {
         Self { name, fields }
+    }
+}
+
+impl<T> Unfold for StructDecl<T> {
+    type Unfolded = (Identifier, Vec<(Identifier, AstTypeDecl<T>)>);
+
+    fn unfold(self) -> Self::Unfolded {
+        (self.name, self.fields)
     }
 }
 
@@ -38,20 +49,20 @@ impl FuncModifiers {
 /// keyword return followed by any expression, possible empty. All occurences
 /// of a return must return the same type.
 #[derive(PartialEq, Debug)]
-pub struct FuncDecl<T> {
+pub struct FuncDecl<S, B> {
     pub name: Identifier,
-    pub return_type: Typed,
-    pub params: Vec<(Identifier, Typed)>,
-    pub body: Vec<Stmt<T>>,
+    pub return_type: AstTypeDecl<S>,
+    pub params: Vec<(Identifier, AstTypeDecl<S>)>,
+    pub body: Vec<Stmt<B>>,
     pub modifiers: FuncModifiers,
 }
 
-impl<T> FuncDecl<T> {
+impl<S, B> FuncDecl<S, B> {
     pub fn new(
         name: Identifier,
-        return_type: Typed,
-        params: Vec<(Identifier, Typed)>,
-        body: Vec<Stmt<T>>,
+        return_type: AstTypeDecl<S>,
+        params: Vec<(Identifier, AstTypeDecl<S>)>,
+        body: Vec<Stmt<B>>,
         modifiers: FuncModifiers,
     ) -> Self {
         Self {
@@ -64,25 +75,45 @@ impl<T> FuncDecl<T> {
     }
 }
 
+impl<S, B> Unfold for FuncDecl<S, B> {
+    type Unfolded = (
+        Identifier,
+        AstTypeDecl<S>,
+        Vec<(Identifier, AstTypeDecl<S>)>,
+        Vec<Stmt<B>>,
+        FuncModifiers,
+    );
+
+    fn unfold(self) -> Self::Unfolded {
+        (
+            self.name,
+            self.return_type,
+            self.params,
+            self.body,
+            self.modifiers,
+        )
+    }
+}
+
 /// A declaration (short decl) denotes a new definition of an element inside
 /// a tau file.
 #[derive(PartialEq, Debug)]
-pub struct Decl<T> {
-    kind: DeclKind<T>,
+pub struct Decl<D, E> {
+    kind: DeclKind<D, E>,
     source: Source,
 }
 
-impl<T> Decl<T> {
-    pub fn new(kind: DeclKind<T>, source: Source) -> Decl<T> {
+impl<D, E> Decl<D, E> {
+    pub fn new(kind: DeclKind<D, E>, source: Source) -> Decl<D, E> {
         Decl { kind, source }
     }
 
-    pub fn kind(&self) -> &DeclKind<T> {
+    pub fn kind(&self) -> &DeclKind<D, E> {
         &self.kind
     }
 }
 
-impl<T> Location for Decl<T> {
+impl<D, E> Location for Decl<D, E> {
     fn source(&self) -> Source {
         self.source
     }
@@ -90,22 +121,23 @@ impl<T> Location for Decl<T> {
 
 /// Every declaration is either a import, struct, function or constant.
 #[derive(PartialEq, Debug)]
-pub enum DeclKind<T> {
+pub enum DeclKind<D, E> {
     Import(Vec<Identifier>),
-    Struct(StructDecl),
-    Func(FuncDecl<T>),
+    Struct(StructDecl<D>),
+    Func(FuncDecl<D, E>),
     Const {
         name: Identifier,
-        type_: Typed,
-        initializer: Expr<T>,
+        type_: AstTypeDecl<D>,
+        initializer: Expr<E>,
     },
 }
 
 pub trait DeclVisitor<'a> {
-    type Type;
+    type DeclType;
+    type ExprType;
     type Output;
 
-    fn visit_decl(&mut self, decl: &'a Decl<Self::Type>) -> Self::Output {
+    fn visit_decl(&mut self, decl: &'a Decl<Self::DeclType, Self::ExprType>) -> Self::Output {
         match decl.kind() {
             DeclKind::Import(name) => self.visit_import(name, decl.source()),
             DeclKind::Struct(structure) => self.visit_struct(structure, decl.source()),
@@ -120,24 +152,33 @@ pub trait DeclVisitor<'a> {
 
     fn visit_import(&mut self, path: &'a [Identifier], source: Source) -> Self::Output;
 
-    fn visit_struct(&mut self, struct_: &'a StructDecl, source: Source) -> Self::Output;
+    fn visit_struct(
+        &mut self,
+        struct_: &'a StructDecl<Self::DeclType>,
+        source: Source,
+    ) -> Self::Output;
 
-    fn visit_function(&mut self, func: &'a FuncDecl<Self::Type>, source: Source) -> Self::Output;
+    fn visit_function(
+        &mut self,
+        func: &'a FuncDecl<Self::DeclType, Self::ExprType>,
+        source: Source,
+    ) -> Self::Output;
 
     fn visit_const(
         &mut self,
         name: &'a Identifier,
-        type_: &'a Typed,
-        initializer: &'a Expr<Self::Type>,
+        type_: &'a AstTypeDecl<Self::DeclType>,
+        initializer: &'a Expr<Self::ExprType>,
         source: Source,
     ) -> Self::Output;
 }
 
 pub trait DeclFolder {
-    type Type;
+    type DeclType;
+    type ExprType;
     type Output;
 
-    fn fold_decl(&mut self, decl: Decl<Self::Type>) -> Self::Output {
+    fn fold_decl(&mut self, decl: Decl<Self::DeclType, Self::ExprType>) -> Self::Output {
         let (kind, source) = (decl.kind, decl.source);
         match kind {
             DeclKind::Import(name) => self.fold_import(name, source),
@@ -153,15 +194,19 @@ pub trait DeclFolder {
 
     fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output;
 
-    fn fold_struct(&mut self, struct_: StructDecl, source: Source) -> Self::Output;
+    fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, source: Source) -> Self::Output;
 
-    fn fold_function(&mut self, func: FuncDecl<Self::Type>, source: Source) -> Self::Output;
+    fn fold_function(
+        &mut self,
+        func: FuncDecl<Self::DeclType, Self::ExprType>,
+        source: Source,
+    ) -> Self::Output;
 
     fn fold_const(
         &mut self,
         name: Identifier,
-        type_: Typed,
-        initializer: Expr<Self::Type>,
+        type_: AstTypeDecl<Self::DeclType>,
+        initializer: Expr<Self::ExprType>,
         source: Source,
     ) -> Self::Output;
 }

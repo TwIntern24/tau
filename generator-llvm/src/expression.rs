@@ -5,11 +5,12 @@ use inkwell::{
 };
 use tau_core::{
     ast::{
-        Identifier, Unfold,
+        Unfold,
         expression::{Expr, ExprFolder, ExprKind},
         fold_vec,
-        lookup::{CallLookup, Lookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        prelude::access_struct,
     },
     error::DynResult,
     lexer::Source,
@@ -19,17 +20,18 @@ use tau_core::{
 impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
     /// Obtain the address of an assignable expression.
     fn fold_lvalue(&mut self, expr: Expr<Typed>) -> DynResult<PointerValue<'ctx>> {
-        let kind = expr.unfold();
+        let (kind, _type_) = expr.unfold();
         match kind {
-            ExprKind::Variable { lookup, .. } => match lookup.kind() {
-                Lookup::Unqualified => self
-                    .variables
-                    .get(&lookup.name().symbol())
-                    .copied()
-                    .ok_or_else(|| "Unknown variable".into()),
-
-                Lookup::Qualified(_) => unimplemented!(),
-            },
+            ExprKind::Variable { name, .. } => {
+                if name.is_qualified() {
+                    unimplemented!()
+                } else {
+                    self.variables
+                        .get(&name.name().symbol())
+                        .copied()
+                        .ok_or_else(|| "Unknown variable".into())
+                }
+            }
 
             ExprKind::Unary {
                 operator, right, ..
@@ -306,11 +308,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         right: Identifier,
         type_: Self::Type,
     ) -> Self::Output {
-        let ptr = self.fold_lvalue(Expr::new(ExprKind::AccessStruct {
-            left: Box::new(left),
-            right,
-            type_: type_.clone(),
-        }))?;
+        let ptr = self.fold_lvalue(access_struct(left, right, type_.clone()))?;
 
         Ok(self
             .builder
@@ -346,12 +344,12 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
 
     fn fold_call(
         &mut self,
-        lookup: CallLookup<Self::Type>,
+        path: Path,
         arguments: Vec<Expr<Self::Type>>,
         _: Source,
         _type_: Self::Type,
     ) -> Self::Output {
-        match self.get_function(lookup.name().symbol().as_str()) {
+        match self.get_function(path.name().symbol().as_str()) {
             Some(fun) => {
                 let arguments: Vec<BasicMetadataValueEnum> =
                     fold_vec(arguments, |argument| self.fold_expr(argument))?
@@ -370,7 +368,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
                     None => Ok(self.context.i8_type().const_zero().as_basic_value_enum()),
                 }
             }
-            None => Err(format!("Unknown function {}", lookup.name()).into()),
+            None => Err(format!("Unknown function {}", path.name()).into()),
         }
     }
 
@@ -378,7 +376,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         &mut self,
         fields: Vec<Expr<Self::Type>>,
         _: Source,
-        type_: Typed,
+        type_: Self::Type,
     ) -> Self::Output {
         let array_type = self.fold_type(&type_).into_array_type();
 
@@ -398,14 +396,12 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
 
     fn fold_create_struct(
         &mut self,
+        path: Path,
         fields: Vec<(Identifier, Expr<Self::Type>)>,
         _: Source,
-        type_: Typed,
+        _: Self::Type,
     ) -> Self::Output {
-        let struct_name = match type_.as_ref() {
-            Type::Named { name, .. } => name,
-            _ => return Err("Expected struct type".into()),
-        };
+        let struct_name = path.name().symbol();
 
         let struct_type = self
             .module
@@ -415,7 +411,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         let mut aggregate = struct_type.const_zero();
 
         for (name, expr) in fields {
-            let struct_fields = self.structs.get(struct_name).ok_or("Unknown struct")?;
+            let struct_fields = self.structs.get(&struct_name).ok_or("Unknown struct")?;
             let index = *struct_fields
                 .get(&name.symbol())
                 .ok_or("Unknown struct field")?;
@@ -503,13 +499,15 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
         }
     }
 
-    fn fold_variable(&mut self, lookup: VarLookup, type_: Self::Type) -> Self::Output {
-        let ptr_value = match lookup.kind() {
-            Lookup::Unqualified => self.variables.get(&lookup.name().symbol()).unwrap(),
-            Lookup::Qualified(_) => todo!(),
+    fn fold_variable(&mut self, name: Path, type_: Self::Type) -> Self::Output {
+        let ptr_value = if name.is_qualified() {
+            todo!()
+        } else {
+            self.variables.get(&name.name().symbol()).unwrap()
         };
+
         Ok(self
             .builder
-            .build_load(self.fold_type(&type_), *ptr_value, lookup.name().name())?)
+            .build_load(self.fold_type(&type_), *ptr_value, name.name().name())?)
     }
 }

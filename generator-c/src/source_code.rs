@@ -1,7 +1,7 @@
 use std::fmt::{self, Display, Formatter};
 use tau_core::{
-    ast::identifier::Identifier,
-    type_::{Type, TypeVar, Typed},
+    ast::{ast_type::AstTypeDecl, identifier::Identifier},
+    type_::{Primitive, Type, TypeVar, Typed},
 };
 
 #[derive(Default, PartialEq, Debug)]
@@ -28,31 +28,31 @@ impl AsRef<str> for CSourceCode {
 impl From<&Type> for CSourceCode {
     fn from(type_def: &Type) -> Self {
         CSourceCode(match type_def {
-            Type::Fn { .. } => todo!(),
-            Type::Named { name, .. } => String::from(match name.as_str() {
-                "str" => "char*",
-                "bool" => "int",
-                "void" => "void",
-                "i8" => "int",
-                "i16" => "short",
-                "i32" => "int",
-                "i64" => "long",
-                "u8" => "unsigned int",
-                "u16" => "unsigned short",
-                "u32" => "unsigned int",
-                "u64" => "unsigned long",
-                "f32" => "float",
-                "f64" => "double",
-                other => other,
+            Type::Primitive(prim) => String::from(match prim {
+                Primitive::Str => "char*",
+                Primitive::Void => "void",
+                Primitive::Char | Primitive::I8 => "char",
+                Primitive::I16 => "short",
+                Primitive::I32 => "int",
+                Primitive::I64 => "long",
+                Primitive::ISize => "size_t",
+                Primitive::Bool | Primitive::U8 => "unsigned char",
+                Primitive::U16 => "unsigned short",
+                Primitive::U32 => "unsigned int",
+                Primitive::U64 => "unsigned long",
+                Primitive::USize => "unsigned size_t",
+                Primitive::F32 => "float",
+                Primitive::F64 => "double",
             }),
+            Type::Fn { .. } => todo!(),
+            Type::Named { name, .. } => String::from(name.as_str()),
             Type::Var { type_: lock } => return CSourceCode::from(&*lock.read().unwrap()),
             Type::Array { type_, size } => {
                 format!("{}[{}]", CSourceCode::from(type_.as_ref()), size)
             }
-            Type::Ptr { unchecked, type_ } => {
+            Type::Ptr { type_, .. } => {
                 let type_ = CSourceCode::from(type_.as_ref());
-                let ptr = if *unchecked { '*' } else { '&' };
-                format!("{}{}", type_, ptr)
+                format!("{} *", type_)
             }
         })
     }
@@ -70,6 +70,12 @@ impl From<&TypeVar> for CSourceCode {
             TypeVar::Link { type_ } => CSourceCode::from(type_),
             _ => todo!(),
         }
+    }
+}
+
+impl From<&AstTypeDecl<Typed>> for CSourceCode {
+    fn from(type_: &AstTypeDecl<Typed>) -> Self {
+        CSourceCode::from(type_.resolved())
     }
 }
 
@@ -97,6 +103,13 @@ impl From<&(Identifier, Typed)> for CSourceCode {
         let type_ = CSourceCode::from(type_.as_ref());
         // C specifies first the type, and then the name.
         // Therefore we need to swap the arguments here.
+        CSourceCode(format!("{type_} {name}"))
+    }
+}
+
+impl From<&(Identifier, AstTypeDecl<Typed>)> for CSourceCode {
+    fn from((name, type_): &(Identifier, AstTypeDecl<Typed>)) -> Self {
+        let type_ = CSourceCode::from(type_);
         CSourceCode(format!("{type_} {name}"))
     }
 }

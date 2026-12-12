@@ -5,10 +5,10 @@ use std::{fs::File, io::prelude::*};
 use tau_core::{
     ast::{
         TypedAst, TypedStmt,
+        ast_type::AstTypeDecl,
         declaration::{DeclVisitor, FuncDecl, StructDecl},
         expression::{Expr, TypedExprVisitor},
-        identifier::Identifier,
-        lookup::{CallLookup, VarLookup},
+        identifier::{Identifier, Path},
         origin::{BinaryOp, Literal, Origin, UnaryOp},
         statement::{Stmt, StmtVisitor},
     },
@@ -143,12 +143,12 @@ impl<'a> TypedExprVisitor<'a> for CCodeGenerator {
 
     fn visit_call(
         &mut self,
-        lookup: &'a CallLookup<Self::Type>,
+        path: &'a Path,
         arguments: &'a [Expr<Self::Type>],
         _: &'a Source,
         _: &Self::Type,
     ) -> CSourceCode {
-        let name = lookup.name().symbol();
+        let name = path.name().symbol();
         let arguments = arguments
             .iter()
             .map(|x| format!("{}", self.visit_expr(x)))
@@ -170,6 +170,7 @@ impl<'a> TypedExprVisitor<'a> for CCodeGenerator {
 
     fn visit_create_struct(
         &mut self,
+        _: &'a Path,
         fields: &'a [(Identifier, Expr<Self::Type>)],
         _: &'a Source,
         type_: &Self::Type,
@@ -213,8 +214,8 @@ impl<'a> TypedExprVisitor<'a> for CCodeGenerator {
         .into()
     }
 
-    fn visit_variable(&mut self, lookup: &VarLookup, _: &Self::Type) -> CSourceCode {
-        lookup.name().into()
+    fn visit_variable(&mut self, name: &Path, _: &Self::Type) -> CSourceCode {
+        name.name().into()
     }
 }
 
@@ -236,8 +237,9 @@ impl<'a> StmtVisitor<'a> for CCodeGenerator {
     fn visit_let(
         &mut self,
         name: &Identifier,
-        _: &Option<Typed>,
+        _: &Option<AstTypeDecl<Self::Type>>,
         initializer: &'a Expr<Self::Type>,
+        _: &'a Self::Type,
     ) -> CSourceCode {
         let name = CSourceCode::from(name);
         let var_type = CSourceCode::from(initializer.type_().as_ref());
@@ -294,18 +296,23 @@ impl<'a> StmtVisitor<'a> for CCodeGenerator {
 }
 
 impl<'a> DeclVisitor<'a> for CCodeGenerator {
-    type Type = Typed;
+    type DeclType = Typed;
+    type ExprType = Typed;
     type Output = Option<CSourceCode>;
 
     fn visit_import(&mut self, _: &[Identifier], _: Source) -> Self::Output {
         None
     }
 
-    fn visit_struct(&mut self, _: &StructDecl, _: Source) -> Self::Output {
+    fn visit_struct(&mut self, _: &StructDecl<Self::DeclType>, _: Source) -> Self::Output {
         None
     }
 
-    fn visit_function(&mut self, function: &FuncDecl<Self::Type>, _: Source) -> Self::Output {
+    fn visit_function(
+        &mut self,
+        function: &FuncDecl<Self::DeclType, Self::ExprType>,
+        _: Source,
+    ) -> Self::Output {
         if function.modifiers.is_extern {
             return None;
         }
@@ -331,12 +338,12 @@ impl<'a> DeclVisitor<'a> for CCodeGenerator {
     fn visit_const(
         &mut self,
         name: &Identifier,
-        type_: &Typed,
-        initializer: &Expr<Self::Type>,
+        type_: &AstTypeDecl<Self::DeclType>,
+        initializer: &Expr<Self::ExprType>,
         _: Source,
     ) -> Self::Output {
         let name = CSourceCode::from(name);
-        let var_type = CSourceCode::from(type_.as_ref());
+        let var_type = CSourceCode::from(type_);
         let initializer = self.visit_expr(initializer);
         Some(format!("{var_type} {name} = {initializer};").into())
     }

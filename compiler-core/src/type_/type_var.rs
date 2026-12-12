@@ -31,7 +31,11 @@ impl TypeVar {
             (TypeVar::Link { type_ }, other) => type_.same_as(other),
             (
                 Self::Generic { .. },
-                Type::Named { .. } | Type::Fn { .. } | Type::Array { .. } | Type::Ptr { .. },
+                Type::Primitive(_)
+                | Type::Named { .. }
+                | Type::Fn { .. }
+                | Type::Array { .. }
+                | Type::Ptr { .. },
             ) => false,
             (one @ TypeVar::Generic { .. }, Type::Var { type_: lock }) => match lock.try_read() {
                 Ok(type_var) => one.same_as(type_var.deref()),

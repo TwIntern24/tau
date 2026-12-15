@@ -1,6 +1,7 @@
 //! Context object that owns and manages the core data of Tau.
 
 use crate::{
+    Source,
     error::{DynResult, Error, FileCache, FileDb, FileId},
     type_::{environment::ModuleInterface, uid::UniqueIdGenerator},
 };
@@ -25,6 +26,9 @@ pub struct Context {
     ids: UniqueIdGenerator,
     /// All modules that were read with this context.
     modules: HashMap<GlobalSymbol, Arc<ModuleInterface>>,
+    /// Imports started but not yet completed.
+    // TODO: Maybe replace this with a future to allow cyclic dependencies?
+    imports: HashMap<GlobalSymbol, (GlobalSymbol, Source)>,
     /// Highest severity that were handled by this context.
     severity: Option<Severity>,
 }
@@ -106,6 +110,18 @@ impl Context {
         self.modules.get(name)
     }
 
+    pub fn mark_import(&mut self, name: GlobalSymbol, source: (GlobalSymbol, Source)) {
+        self.imports.insert(name, source);
+    }
+
+    pub fn unmark_import(&mut self, name: &GlobalSymbol) {
+        self.imports.remove(name);
+    }
+
+    pub fn find_import(&self, name: &GlobalSymbol) -> Option<&(GlobalSymbol, Source)> {
+        self.imports.get(name)
+    }
+
     /// If any error was handled, returns the highest severity reported.
     /// Otherwise returns none.
     pub fn severity(&self) -> Option<Severity> {
@@ -121,6 +137,7 @@ impl Default for Context {
             config: Config::default(),
             ids: UniqueIdGenerator::default(),
             modules: HashMap::default(),
+            imports: HashMap::default(),
             severity: None,
         }
     }

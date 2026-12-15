@@ -1,6 +1,6 @@
 use crate::{
     ast::{
-        Location, Unfold,
+        Location, TypedAst, Unfold,
         ast_type::AstType,
         identifier::{Identifier, Path},
         origin::Origin,
@@ -9,7 +9,10 @@ use crate::{
     lexer::Source,
     type_::{Type, Typed, prelude::*, uid::UniqueIdGenerator},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use symbol_table::GlobalSymbol;
 
 pub type TypeDefinition = Origin<Typed>;
@@ -127,6 +130,8 @@ pub struct ModuleInterface {
 
     /// Associated types, functions and variables.
     associated: Scope,
+
+    ast: Mutex<Option<TypedAst>>,
 }
 
 impl ModuleInterface {
@@ -136,6 +141,7 @@ impl ModuleInterface {
             modules: HashMap::new(),
             structs: HashMap::new(),
             associated: Scope::new(),
+            ast: Mutex::new(None),
         }
     }
 
@@ -180,6 +186,10 @@ impl ModuleInterface {
         self.associated
             .get(&name.symbol())
             .ok_or_else(|| Error::new(diagnostic("association not found", name)))
+    }
+
+    pub fn ast(&self) -> &Mutex<Option<TypedAst>> {
+        &self.ast
     }
 
     pub fn name(&self) -> &Identifier {
@@ -248,12 +258,6 @@ impl Environment {
     pub(crate) fn module_mut(&mut self) -> &mut ModuleInterface {
         Arc::<ModuleInterface>::get_mut(&mut self.module).expect("No shared value")
     }
-
-    /*
-    pub(crate) fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
-        self.module().find_struct(name)
-    }
-    */
 
     pub(crate) fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
         self.scope_mut()

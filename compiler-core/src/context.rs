@@ -3,7 +3,10 @@
 use crate::{
     Source,
     error::{DynResult, Error, FileCache, FileDb, FileId},
-    type_::{environment::ModuleInterface, uid::UniqueIdGenerator},
+    type_::{
+        environment::{ModuleInterface, Named, StructInterface},
+        uid::UniqueIdGenerator,
+    },
 };
 use codespan_reporting::{
     diagnostic::Severity,
@@ -26,6 +29,8 @@ pub struct Context {
     ids: UniqueIdGenerator,
     /// All modules that were read with this context.
     modules: HashMap<GlobalSymbol, Arc<ModuleInterface>>,
+
+    structs: HashMap<GlobalSymbol, Arc<StructInterface>>,
     /// Imports started but not yet completed.
     // TODO: Maybe replace this with a future to allow cyclic dependencies?
     imports: HashMap<GlobalSymbol, (GlobalSymbol, Source)>,
@@ -80,16 +85,16 @@ impl Context {
     /// # Examples
     ///
     /// ```
-    /// use tau_core::{context::Context, type_::environment::ModuleInterface};
+    /// use tau_core::{context::Context, type_::environment::{ModuleInterface, Named}};
     /// use std::sync::Arc;
     ///
     /// fn cache(context: &mut Context, module: Arc<ModuleInterface>) {
     ///     context.cache_module(module.clone());
-    ///     assert!(context.find_module(&module.name().symbol()).is_some());
+    ///     assert!(context.find_module(&module.name()).is_some());
     /// }
     /// ```
     pub fn cache_module(&mut self, module: Arc<ModuleInterface>) {
-        self.modules.insert(module.name().symbol(), module);
+        self.modules.insert(module.name(), module);
     }
 
     /// Finds the module by its name.
@@ -97,17 +102,25 @@ impl Context {
     /// # Examples
     ///
     /// ```
-    /// use tau_core::{context::Context, type_::environment::ModuleInterface};
+    /// use tau_core::{context::Context, type_::environment::{ModuleInterface, Named}};
     /// use std::sync::Arc;
     ///
     /// fn find(context: &mut Context, module: Arc<ModuleInterface>) {
-    ///     assert!(context.find_module(&module.name().symbol()).is_none());
+    ///     assert!(context.find_module(&module.name()).is_none());
     ///     context.cache_module(module.clone());
-    ///     assert!(context.find_module(&module.name().symbol()).is_some());
+    ///     assert!(context.find_module(&module.name()).is_some());
     /// }
     /// ```
     pub fn find_module(&self, name: &GlobalSymbol) -> Option<&Arc<ModuleInterface>> {
         self.modules.get(name)
+    }
+
+    pub fn cache_struct(&mut self, name: GlobalSymbol, struct_: Arc<StructInterface>) {
+        self.structs.insert(name, struct_);
+    }
+
+    pub fn find_struct(&self, name: &GlobalSymbol) -> Option<&Arc<StructInterface>> {
+        self.structs.get(name)
     }
 
     pub fn mark_import(&mut self, name: GlobalSymbol, source: (GlobalSymbol, Source)) {
@@ -132,13 +145,14 @@ impl Context {
 impl Default for Context {
     fn default() -> Self {
         Self {
-            files: FileDb::default(),
+            files: Default::default(),
             writer: StandardStream::stderr(ColorChoice::Always),
-            config: Config::default(),
-            ids: UniqueIdGenerator::default(),
-            modules: HashMap::default(),
-            imports: HashMap::default(),
-            severity: None,
+            config: Default::default(),
+            ids: Default::default(),
+            modules: Default::default(),
+            structs: Default::default(),
+            imports: Default::default(),
+            severity: Default::default(),
         }
     }
 }

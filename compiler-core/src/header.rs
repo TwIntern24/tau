@@ -16,7 +16,7 @@ use crate::{
     lexer::Source,
     process_file,
     type_::{
-        environment::{Environment, ModuleInterface, StructInterface},
+        environment::{Environment, ItemInterface, ModuleInterface, Named, StructInterface},
         prelude::*,
     },
 };
@@ -107,7 +107,10 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
 
         // If a module was already processed, reuse it.
         if let Some(module) = self.context.find_module(&module_name) {
-            return self.environment.module_mut().declare_module(module.clone());
+            return self
+                .environment
+                .module_mut()
+                .declare_subspace(module.clone());
         }
 
         // Check for cycle.
@@ -116,16 +119,14 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
 
             return error(self.trace_imports(
                 diagnostic,
-                &self.environment.module().name().symbol(),
+                &self.environment.module().name(),
                 &module_name,
             ));
         }
 
         // Otherwise parse the file and process it.
-        self.context.mark_import(
-            module_name,
-            (self.environment.module().name().symbol(), source),
-        );
+        self.context
+            .mark_import(module_name, (self.environment.module().name(), source));
         let content =
             FileCache::new(fs::read_to_string(&filename).map_err(|e| {
                 Error::new(diagnostic(format!("could not read module: {e}"), source))
@@ -140,22 +141,23 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
         let module = env.unfold();
         *module.ast().lock().unwrap() = Some(ast);
 
-        self.environment.module_mut().declare_module(module)
+        self.environment.module_mut().declare_subspace(module)
     }
 
-    fn visit_struct(
-        &mut self,
-        structure: &'a StructDecl<Self::DeclType>,
-        _: Source,
-    ) -> Self::Output {
-        self.environment.module_mut().declare_associated(
-            &structure.name,
-            named(
-                GlobalSymbol::from(structure.name.name()),
-                // TODO: add generics
-                vec![],
-            ),
-        )
+    fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
+        let struct_name = struct_.name.symbol();
+        self.environment
+            .module_mut()
+            .declare_item(ItemInterface::new(
+                struct_.name.clone(),
+                // TODO: mangle symbol
+                struct_name,
+                named(
+                    struct_name,
+                    // TODO: add generics
+                    vec![],
+                ),
+            ))
     }
 
     fn visit_function(
@@ -191,9 +193,14 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         let fields = fold_vec(fields, |(n, t)| self.fold_ast_type(t).map(|t| (n, t)))?;
         let mut struct_ = StructInterface::new(name.clone());
         for (field_name, field_type) in &fields {
-            struct_.declare_item(field_name, field_type.resolved().clone())?;
+            struct_.declare_item(ItemInterface::new(
+                field_name.clone(),
+                // No mangling needed.
+                field_name.symbol(),
+                field_type.resolved().clone(),
+            ))?;
         }
-        self.environment.module_mut().declare_struct(struct_)?;
+        self.context.cache_struct(name.symbol(), Arc::new(struct_));
         Ok(Decl::new(
             DeclKind::Struct(StructDecl::new(name, fields)),
             source,
@@ -215,7 +222,12 @@ impl<'ctx> DeclFolder for Header<'ctx> {
 
         self.environment
             .module_mut()
-            .declare_associated(&name, fn_(arguments, return_type.resolved().clone()))?;
+            .declare_item(ItemInterface::new(
+                name.clone(),
+                // TODO: mangle symbol
+                name.symbol(),
+                fn_(arguments, return_type.resolved().clone()),
+            ))?;
         Ok(Decl::new(
             DeclKind::Func(FuncDecl::new(name, return_type, params, body, modifiers)),
             source,
@@ -232,7 +244,12 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         let type_ = self.fold_ast_type(type_)?;
         self.environment
             .module_mut()
-            .declare_associated(&name, type_.resolved().clone())?;
+            .declare_item(ItemInterface::new(
+                name.clone(),
+                // TODO: mangle symbol
+                name.symbol(),
+                type_.resolved().clone(),
+            ))?;
         Ok(Decl::new(
             DeclKind::Const {
                 name,

@@ -11,6 +11,8 @@ updates:
       cargo:
         patterns:
           - "*"
+    assignees:
+      - "Kiyotoko"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -20,6 +22,8 @@ updates:
       actions:
         patterns:
           - "*"
+    assignees:
+      - "Kiyotoko"
 
   - package-ecosystem: "nix"
     directory: "/"
@@ -29,3 +33,5 @@ updates:
       nix:
         patterns:
           - "*"
+    assignees:
+      - "Kiyotoko"

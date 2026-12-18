@@ -73,12 +73,17 @@ pub mod type_;
 pub fn process_file(
     context: &mut Context,
     name: GlobalSymbol,
+    mangled: String,
     file_id: FileId,
     content: &str,
 ) -> Result<(Vec<TypedDecl>, Environment)> {
     let lexer = Lexer::new(content, file_id);
     let ast = Parser::new(lexer).parse()?;
-    let mut header = Header::new(context, Identifier::new(name, Source::new(file_id, 0..0)));
+    let mut header = Header::new(
+        context,
+        Identifier::new(name, Source::new(file_id, 0..0)),
+        mangled,
+    );
     let ast = header.fold_ast(ast)?;
     let mut env = header.env()?;
     let ast = SemanticAnalyzer::new(context, &mut env).fold_ast(ast)?;

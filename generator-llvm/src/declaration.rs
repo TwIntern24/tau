@@ -32,13 +32,11 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
                     // Module was already linked, skip.
                     None => return Ok(()),
                 };
-                for declaration in &ast {
-                    self.visit_decl(declaration)?;
-                }
 
                 let module = self.context.create_module(symbol.as_str());
                 let mut emitter = LlvmCodeGen::new(self.tau_ctx, self.context, &module);
                 emitter.fold_ast(ast)?;
+                self.structs.extend(emitter.structs);
                 Ok(self.module.link_in_module(module)?)
             }
             None => panic!("not available"),

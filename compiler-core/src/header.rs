@@ -16,7 +16,9 @@ use crate::{
     lexer::Source,
     process_file,
     type_::{
-        environment::{Environment, ItemInterface, ModuleInterface, Named, StructInterface},
+        environment::{
+            Environment, ItemInterface, ModuleInterface, Named, StructInterface, mangle,
+        },
         prelude::*,
     },
 };
@@ -32,8 +34,8 @@ pub struct Header<'ctx> {
 }
 
 impl<'ctx> Header<'ctx> {
-    pub fn new(context: &'ctx mut Context, module: Identifier) -> Self {
-        let module = Arc::new(ModuleInterface::new(module));
+    pub fn new(context: &'ctx mut Context, module: Identifier, mangled: String) -> Self {
+        let module = Arc::new(ModuleInterface::new(module, mangled));
         let ids = context.ids().clone();
         Self {
             context,
@@ -104,6 +106,11 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
             filename
         };
         let module_name = path.last().expect("path is not empty").symbol();
+        let mangled = path
+            .iter()
+            .map(|i| mangle::sym(i.name()))
+            .collect::<Vec<_>>()
+            .join("");
 
         // If a module was already processed, reuse it.
         if let Some(module) = self.context.find_module(&module_name) {
@@ -134,7 +141,13 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
         let file_id = self
             .context
             .store(filename.display().to_string(), content.clone());
-        let (ast, env) = process_file(self.context, module_name, file_id, content.as_ref())?;
+        let (ast, env) = process_file(
+            self.context,
+            module_name,
+            mangled,
+            file_id,
+            content.as_ref(),
+        )?;
         self.context.unmark_import(&module_name);
 
         // We need to save the ast to link it later to the binary.
@@ -146,14 +159,17 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
 
     fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
         let struct_name = struct_.name.symbol();
+        let mangled = mangle::tau(&mangle::concat(
+            self.environment.module(),
+            struct_name.as_str(),
+        ));
         self.environment
             .module_mut()
             .declare_item(ItemInterface::new(
                 struct_.name.clone(),
-                // TODO: mangle symbol
-                struct_name,
+                mangled,
                 named(
-                    struct_name,
+                    mangled,
                     // TODO: add generics
                     vec![],
                 ),
@@ -190,6 +206,7 @@ impl<'ctx> DeclFolder for Header<'ctx> {
 
     fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, source: Source) -> Self::Output {
         let (name, fields) = struct_.unfold();
+        let mangled = mangle::tau(&mangle::concat(self.environment.module(), name.name()));
         let fields = fold_vec(fields, |(n, t)| self.fold_ast_type(t).map(|t| (n, t)))?;
         let mut struct_ = StructInterface::new(name.clone());
         for (field_name, field_type) in &fields {
@@ -200,9 +217,9 @@ impl<'ctx> DeclFolder for Header<'ctx> {
                 field_type.resolved().clone(),
             ))?;
         }
-        self.context.cache_struct(name.symbol(), Arc::new(struct_));
+        self.context.cache_struct(mangled, Arc::new(struct_));
         Ok(Decl::new(
-            DeclKind::Struct(StructDecl::new(name, fields)),
+            DeclKind::Struct(StructDecl::new(name.mangle(mangled), fields)),
             source,
         ))
     }
@@ -213,6 +230,12 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         source: Source,
     ) -> Self::Output {
         let (name, return_type, params, body, modifiers) = func.unfold();
+        // Don't mangle extern functions
+        let mangled = if modifiers.is_extern {
+            name.symbol()
+        } else {
+            mangle::tau(&mangle::concat(self.environment.module(), name.name()))
+        };
         let return_type = self.fold_ast_type(return_type)?;
         let params = fold_vec(params, |(n, p)| self.fold_ast_type(p).map(|t| (n, t)))?;
         let arguments = params
@@ -224,12 +247,17 @@ impl<'ctx> DeclFolder for Header<'ctx> {
             .module_mut()
             .declare_item(ItemInterface::new(
                 name.clone(),
-                // TODO: mangle symbol
-                name.symbol(),
+                mangled,
                 fn_(arguments, return_type.resolved().clone()),
             ))?;
         Ok(Decl::new(
-            DeclKind::Func(FuncDecl::new(name, return_type, params, body, modifiers)),
+            DeclKind::Func(FuncDecl::new(
+                name.mangle(mangled),
+                return_type,
+                params,
+                body,
+                modifiers,
+            )),
             source,
         ))
     }
@@ -242,14 +270,15 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         source: Source,
     ) -> Self::Output {
         let type_ = self.fold_ast_type(type_)?;
+        let mangled = mangle::tau(&mangle::concat(self.environment.module(), name.name()));
         self.environment
             .module_mut()
             .declare_item(ItemInterface::new(
                 name.clone(),
-                // TODO: mangle symbol
-                name.symbol(),
+                mangled,
                 type_.resolved().clone(),
             ))?;
+        let name = name.mangle(mangled);
         Ok(Decl::new(
             DeclKind::Const {
                 name,

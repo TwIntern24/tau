@@ -748,7 +748,7 @@ where
     /// path "{" (name "=" expr)? ("," name "=" expr)* ","? "}"
     /// ```
     fn expr_create_struct(&mut self, name: Path) -> Result<UntypedExpr> {
-        let current = self.consume(&TokenType::BraceLeft)?;
+        self.consume(&TokenType::BraceLeft)?;
         let mut fields = Vec::new();
         while *self.peek()?.token_type() != TokenType::BraceRight {
             let name = self.advance()?;
@@ -766,8 +766,8 @@ where
                 self.consume(&TokenType::Comma)?;
             }
         }
-        self.consume(&TokenType::BraceRight)?;
-        let source = name.merge(&current);
+        let end = self.consume(&TokenType::BraceRight)?;
+        let source = name.merge(&end);
 
         Ok(create_struct(name, fields, source, ()))
     }

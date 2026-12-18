@@ -15,6 +15,56 @@ use std::{
 };
 use symbol_table::GlobalSymbol;
 
+pub mod mangle {
+    use super::ModuleInterface;
+    use symbol_table::GlobalSymbol;
+
+    pub fn sym(sym: &str) -> String {
+        format!("{}{}", sym.len(), sym)
+    }
+
+    pub fn concat(module: &ModuleInterface, sym: &str) -> String {
+        format!("{}{}", module.mangled, self::sym(sym))
+    }
+
+    // https://en.wikipedia.org/wiki/Name_mangling#Complex_example
+    pub fn tau(mangled: &str) -> GlobalSymbol {
+        GlobalSymbol::from(format!("_TN{}", mangled))
+    }
+
+    pub fn demangle(mangled: &str) -> String {
+        // How many chars of the identifier are left?
+        let mut len = 0;
+        let mut state = Option::None;
+
+        // prefix _TN
+        mangled
+            .chars()
+            .skip(3)
+            .filter_map(|c| match &mut state {
+                None => {
+                    if let Some(d) = c.to_digit(10) {
+                        len *= 10;
+                        len += d;
+                    } else {
+                        let mut buf = String::with_capacity(len as usize);
+                        buf.push(c);
+                        state = Some(buf);
+                        len -= 1;
+                    }
+                    None
+                }
+                Some(buf) => {
+                    buf.push(c);
+                    len -= 1;
+                    if len == 0 { state.take() } else { None }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+}
+
 pub type Scope = HashMap<GlobalSymbol, ItemInterface>;
 
 pub trait Named {
@@ -155,6 +205,8 @@ pub struct ModuleInterface {
     /// The name of this module.
     name: Identifier,
 
+    mangled: String,
+
     /// Available submodules.
     subspaces: HashMap<GlobalSymbol, Arc<ModuleInterface>>,
 
@@ -165,9 +217,10 @@ pub struct ModuleInterface {
 }
 
 impl ModuleInterface {
-    pub fn new(name: Identifier) -> Self {
+    pub fn new(name: Identifier, mangled: String) -> Self {
         Self {
             name,
+            mangled,
             subspaces: HashMap::new(),
             items: Scope::new(),
             ast: Mutex::new(None),

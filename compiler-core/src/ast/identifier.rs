@@ -15,7 +15,11 @@ pub struct Identifier {
 
 impl Identifier {
     pub fn new(name: GlobalSymbol, source: Source) -> Self {
-        Identifier { name, source }
+        Self { name, source }
+    }
+
+    pub fn mangle(self, name: GlobalSymbol) -> Self {
+        Self::new(name, self.source)
     }
 
     pub fn name(&self) -> &str {
@@ -61,6 +65,10 @@ impl Path {
         Self(vec![first])
     }
 
+    pub fn mangle(self, name: GlobalSymbol) -> Self {
+        Self(vec![PathSegment::new(name, self.source())])
+    }
+
     pub fn join(&mut self, seg: PathSegment) {
         self.0.push(seg)
     }
@@ -93,20 +101,6 @@ impl Path {
     /// Whether or not this path contains at least one subspaces.
     pub fn is_qualified(&self) -> bool {
         self.0.len() > 1
-    }
-
-    pub fn mangled(self: &Path) -> GlobalSymbol {
-        // https://en.wikipedia.org/wiki/Name_mangling#Complex_example
-        let path = self
-            .0
-            .iter()
-            .map(|s| {
-                let name = s.symbol().as_str();
-                format!("{}{}", name.len(), name)
-            })
-            .collect::<Vec<_>>()
-            .join("");
-        GlobalSymbol::from(format!("_TN{}E", path))
     }
 }
 

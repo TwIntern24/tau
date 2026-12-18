@@ -205,7 +205,10 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
                 );
             }
         };
-        let struct_ = self.context.find_struct(name).unwrap();
+        let struct_ = self
+            .context
+            .find_struct(name)
+            .unwrap_or_else(|| panic!("expected struct {} exists", name));
         let type_ = struct_.find_item(&right)?.type_().clone();
         Ok(access_struct(left, right, type_))
     }
@@ -255,7 +258,12 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
                     )
                 })?;
             }
-            Ok(call(path, arguments, source, return_.clone()))
+            Ok(call(
+                path.mangle(type_def.mangled()),
+                arguments,
+                source,
+                return_.clone(),
+            ))
         } else {
             error(diagnostic("callee is not a function", &path))
         }
@@ -294,10 +302,13 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         _: Self::Type,
     ) -> Self::Output {
         let mut folded = Vec::with_capacity(fields.len());
+        let type_def = self.environment.find_item(&path)?;
+        let mangled = type_def.mangled();
+        let type_ = type_def.type_().clone();
         let struct_interface = self
             .context
-            .find_struct(&path.name().symbol())
-            .unwrap()
+            .find_struct(&mangled)
+            .unwrap_or_else(|| panic!("expected struct {} exists", &mangled))
             .clone();
         for (name, expr) in fields {
             let item = struct_interface.find_item(&name)?;
@@ -305,13 +316,7 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             let expr = self.infer_and_unify(expr, expected)?;
             folded.push((name, expr));
         }
-        let type_def = self.environment.find_item(&path)?;
-        Ok(create_struct(
-            path,
-            folded,
-            source,
-            type_def.type_().clone(),
-        ))
+        Ok(create_struct(path.mangle(mangled), folded, source, type_))
     }
 
     fn fold_ternary(

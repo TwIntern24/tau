@@ -225,9 +225,7 @@ impl Namespace for ModuleInterface {
             format!("module not found, but the following exists: {}", exists)
         };
 
-        // panic!("not found");
-
-        return error(diagnostic(message, name));
+        error(diagnostic(message, name))
     }
 }
 
@@ -305,7 +303,7 @@ impl Environment {
     pub(crate) fn find_type(&self, ast_type: &AstType) -> Result<Typed> {
         match ast_type {
             AstType::Primitive(primitive) => Ok(Typed::new(Type::Primitive(*primitive))),
-            AstType::Named { name } => Ok(self.find_item(&name)?.type_().clone()),
+            AstType::Named { name } => Ok(self.find_item(name)?.type_().clone()),
             AstType::Fn { arguments, return_ } => {
                 let arguments = arguments
                     .iter()

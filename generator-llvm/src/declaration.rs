@@ -23,7 +23,10 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
         let symbol = path.last().expect("not empty").symbol();
         match self.tau_ctx.find_module(&symbol) {
             Some(v) => {
-                let ptr = v.ast().replace(None).unwrap();
+                let ptr = match v.ast().lock() {
+                    Ok(mut guard) => guard.take(),
+                    Err(_) => unreachable!(),
+                };
                 let ast = match ptr {
                     Some(ast) => ast,
                     // Module was already linked, skip.
@@ -34,7 +37,7 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
                 }
 
                 let module = self.context.create_module(symbol.as_str());
-                let mut emitter = LlvmCodeGen::new(&self.tau_ctx, &self.context, &module);
+                let mut emitter = LlvmCodeGen::new(self.tau_ctx, self.context, &module);
                 emitter.fold_ast(ast)?;
                 Ok(self.module.link_in_module(module)?)
             }

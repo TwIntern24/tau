@@ -71,7 +71,7 @@ impl<'ctx> Header<'ctx> {
         orig: &GlobalSymbol,
     ) -> Diagnostic<FileId> {
         if name != orig
-            && let Some((name, source)) = self.context.find_import(&name)
+            && let Some((name, source)) = self.context.find_import(name)
         {
             self.trace_imports(
                 diagnostic.with_label(label("imported here", *source)),
@@ -114,7 +114,7 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
         }
 
         // Check for cycle.
-        if let Some(_) = self.context.find_import(&module_name) {
+        if self.context.find_import(&module_name).is_some() {
             let diagnostic = diagnostic("circular dependency detected", source);
 
             return error(self.trace_imports(

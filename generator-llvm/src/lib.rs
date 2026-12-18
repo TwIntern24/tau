@@ -1,5 +1,3 @@
-#![feature(lock_value_accessors)]
-
 use inkwell::{
     AddressSpace, IntPredicate, OptimizationLevel,
     basic_block::BasicBlock,
@@ -148,10 +146,9 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
                 },
                 Err(_) => unreachable!(),
             },
-            Type::Array { type_, size } => self
-                .fold_type(type_)
-                .array_type(*size as u32)
-                .as_basic_type_enum(),
+            Type::Array { type_, size } => {
+                self.fold_type(type_).array_type(*size).as_basic_type_enum()
+            }
             Type::Ptr { .. } => Context::ptr_type(self.context, AddressSpace::default()).into(),
             Type::Fn { .. } => panic!("functions are not basic types"),
         }

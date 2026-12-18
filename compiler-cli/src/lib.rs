@@ -101,7 +101,7 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
                 let tau_ctx = context;
                 let context = Context::create();
                 let module = context.create_module(args.module_name().as_str());
-                let mut emitter = LlvmCodeGen::new(&tau_ctx, &context, &module);
+                let mut emitter = LlvmCodeGen::new(tau_ctx, &context, &module);
                 emitter.fold_ast(ast)?;
                 emitter.run_passes();
 

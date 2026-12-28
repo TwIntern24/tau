@@ -1,7 +1,10 @@
 //! Reads the tokens from an input
 
-use crate::error::{Error, FileId, Result, diagnostic, error};
-use std::str::CharIndices;
+use crate::{
+    ast::Location,
+    error::{FileId, Result, diagnostic, error},
+};
+use std::{iter::Peekable, str::CharIndices};
 
 pub mod source;
 pub mod token;
@@ -16,10 +19,10 @@ pub use token::{Token, TokenType};
 #[derive(Clone)]
 pub struct Lexer<'a> {
     source: &'a str,
-    chars: CharIndices<'a>,
+    chars: Peekable<CharIndices<'a>>,
     file_id: FileId,
     start: usize,
-    last: Option<(usize, char)>,
+    end: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -27,27 +30,25 @@ impl<'a> Lexer<'a> {
     /// The file id is used to track from which file the source originates. If
     /// later an error occurs, this is the id that is used for codespan.
     pub fn new(source: &'a str, file_id: FileId) -> Lexer<'a> {
-        let mut lexer = Lexer {
+        Lexer {
             source,
-            chars: source.char_indices(),
+            chars: source.char_indices().peekable(),
             file_id,
             start: 0,
-            last: None,
-        };
-        // We need to skip leading spaces so that the lexer directly starts at
-        // the first token.
-        lexer.skip_space();
-        lexer
+            end: 0,
+        }
     }
 
     /// Scans the input for the next token. Throws an error if it could not
     /// parse a token. This may happen because a string literal was not
     /// terminated or a float literal contained two dots.
     fn scan_token(&mut self) -> Result<Token> {
-        self.start = self.end();
-        let c = self
-            .advance()
-            .ok_or_else(|| Error::new(diagnostic("expected token, found eof", self.source())))?;
+        self.skip_space();
+        self.start = self.end;
+        let c = match self.advance() {
+            Some(c) => c,
+            None => return Ok(Token::new(TokenType::Eof, self.source())),
+        };
         let token_type = match c {
             '(' => TokenType::ParenLeft,
             ')' => TokenType::ParenRight,
@@ -58,7 +59,7 @@ impl<'a> Lexer<'a> {
             ',' => TokenType::Comma,
             '.' => TokenType::Dot,
             ':' => {
-                if self.matchc(':') {
+                if self.match_char(':') {
                     TokenType::Access
                 } else {
                     TokenType::Colon
@@ -66,36 +67,39 @@ impl<'a> Lexer<'a> {
             }
             ';' => TokenType::Semicolon,
             '+' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::SetAdd
                 } else {
                     TokenType::Add
                 }
             }
             '-' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::SetSub
-                } else if self.matchc('>') {
+                } else if self.match_char('>') {
                     TokenType::To
                 } else {
                     TokenType::Sub
                 }
             }
             '*' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::SetMul
                 } else {
                     TokenType::Star
                 }
             }
             '/' => {
-                if self.matchc('/') {
-                    while self.is_non_empty() && self.peek().unwrap() != '\n' {
-                        self.advance();
+                if self.match_char('/') {
+                    while self.is_non_empty() {
+                        // Comment ends at new line
+                        if self.advance().unwrap() == '\n' {
+                            break;
+                        }
                     }
                     self.skip_space();
                     return self.scan_token();
-                } else if self.matchc('=') {
+                } else if self.match_char('=') {
                     TokenType::SetDiv
                 } else {
                     TokenType::Div
@@ -103,42 +107,42 @@ impl<'a> Lexer<'a> {
             }
             '%' => TokenType::Mod,
             '&' => {
-                if self.matchc('&') {
+                if self.match_char('&') {
                     TokenType::And
                 } else {
                     TokenType::Ref
                 }
             }
             '|' => {
-                if self.matchc('|') {
+                if self.match_char('|') {
                     TokenType::Or
                 } else {
                     TokenType::Vbar
                 }
             }
             '=' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::Eq
                 } else {
                     TokenType::Set
                 }
             }
             '!' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::Neq
                 } else {
                     TokenType::Not
                 }
             }
             '>' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::Geq
                 } else {
                     TokenType::Gre
                 }
             }
             '<' => {
-                if self.matchc('=') {
+                if self.match_char('=') {
                     TokenType::Leq
                 } else {
                     TokenType::Low
@@ -159,15 +163,11 @@ impl<'a> Lexer<'a> {
             }
         };
         let source = self.source();
-        // When we call this method again, we expect that is points again at the
-        // next non-space character.
-        self.skip_space();
         Ok(Token::new(token_type, source))
     }
 
     fn identifier(&mut self) -> TokenType {
-        self.start = self.chars.offset() - 1;
-        while self.is_non_empty() && Lexer::is_alpha_numeric(self.peek().unwrap()) {
+        while self.is_non_empty() && Lexer::is_alpha_numeric(*self.peek().unwrap()) {
             self.advance();
         }
 
@@ -195,9 +195,8 @@ impl<'a> Lexer<'a> {
     }
 
     fn number(&mut self) -> TokenType {
-        self.start = self.chars.offset() - 1;
         while self.is_non_empty() {
-            let next = self.peek().unwrap();
+            let next = *self.peek().unwrap();
             if Lexer::is_digit(next) {
                 self.advance();
             } else if next == '.' {
@@ -214,7 +213,7 @@ impl<'a> Lexer<'a> {
     fn float(&mut self) -> TokenType {
         while self.is_non_empty() {
             let next = self.peek().unwrap();
-            if Lexer::is_digit(next) {
+            if Lexer::is_digit(*next) {
                 self.advance();
             } else {
                 break;
@@ -226,38 +225,66 @@ impl<'a> Lexer<'a> {
 
     /// Parses a single string.
     fn string(&mut self) -> Result<TokenType> {
-        self.start = self.chars.offset();
-        while self.is_non_empty() && self.peek().unwrap() != '"' {
-            self.advance();
+        self.start += 1;
+
+        let mut value = String::new();
+
+        while let Some(ch) = self.advance() {
+            match ch {
+                '"' => return Ok(TokenType::String(value)),
+
+                '\n' => {
+                    return error(diagnostic("unclosed string literal", self.source()));
+                }
+
+                '\\' => value.push(self.escaped()?),
+
+                ch => value.push(ch),
+            }
         }
 
-        let view = self
-            .view()
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-            .replace("\\\"", "\"");
-        // The enclosing ".
-        self.advance()
-            .ok_or_else(|| Error::new(diagnostic("unclosed string literal", self.source())))?;
-
-        Ok(TokenType::String(view))
+        error(diagnostic("unclosed string literal", self.source()))
     }
 
-    fn matchc(&mut self, c: char) -> bool {
+    fn escaped(&mut self) -> Result<char> {
+        let escaped = match self.advance() {
+            Some(ch) => ch,
+            _ => {
+                return error(diagnostic("unclosed string literal", self.source()));
+            }
+        };
+
+        match escaped {
+            'n' => Ok('\n'),
+            'r' => Ok('\r'),
+            't' => Ok('\t'),
+            '0' => Ok('\0'),
+            '\\' => Ok('\\'),
+            '"' => Ok('"'),
+            c => {
+                while let Some(ch) = self.advance() {
+                    if matches!(ch, '"' | '\n') {
+                        break;
+                    }
+                }
+
+                error(diagnostic(
+                    format!("unknown escape character '\\{}'", c),
+                    self.source(),
+                ))
+            }
+        }
+    }
+
+    fn match_char(&mut self, c: char) -> bool {
         match self.peek() {
-            Some(p) => p == c && self.advance().is_some(),
+            Some(p) => *p == c && self.advance().is_some(),
             _ => false,
         }
     }
 
-    fn peek(&mut self) -> Option<char> {
-        if let Some((_, c)) = self.last {
-            return Some(c);
-        }
-        let o = self.chars.offset();
-        let c = self.advance()?;
-        self.last = Some((o, c));
-        Some(c)
+    fn peek(&mut self) -> Option<&char> {
+        self.chars.peek().map(|(_, ch)| ch)
     }
 
     fn skip_space(&mut self) {
@@ -281,30 +308,18 @@ impl<'a> Lexer<'a> {
     }
 
     fn is_non_empty(&mut self) -> bool {
-        self.peek().is_some()
+        self.chars.peek().is_some()
     }
 
     fn advance(&mut self) -> Option<char> {
-        if let Some((_, c)) = self.last.take() {
-            return Some(c);
-        }
-        self.chars.next().map(|v| v.1)
-    }
-
-    fn end(&self) -> usize {
-        if let Some((o, _)) = &self.last {
-            *o
-        } else {
-            self.chars.offset()
-        }
+        self.chars.next().map(|(index, ch)| {
+            self.end = index;
+            ch
+        })
     }
 
     fn view(&self) -> &str {
-        &self.source[self.start..self.end()]
-    }
-
-    fn source(&self) -> Source {
-        Source::new(self.file_id, self.start..self.end())
+        &self.source[self.start + 1..self.end + 1]
     }
 }
 
@@ -317,5 +332,11 @@ impl<'a> Iterator for Lexer<'a> {
         } else {
             None
         }
+    }
+}
+
+impl<'a> Location for Lexer<'a> {
+    fn source(&self) -> Source {
+        Source::new(self.file_id, self.start + 1..self.end + 1)
     }
 }

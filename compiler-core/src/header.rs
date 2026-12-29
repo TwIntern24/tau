@@ -10,6 +10,8 @@ use crate::{
         expression::Expr,
         fold_vec,
         identifier::Identifier,
+        path::Path,
+        prelude::{self, *},
     },
     context::Context,
     error::{Error, FileCache, FileId, Result, diagnostic, error, label},
@@ -96,7 +98,7 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
     type ExprType = Untyped;
     type Output = Result<()>;
 
-    fn visit_import(&mut self, path: &[Identifier], source: Source) -> Self::Output {
+    fn visit_import(&mut self, path: &Path, source: Source) -> Self::Output {
         let filename = {
             let mut filename = PathBuf::new();
             for name in path {
@@ -105,8 +107,9 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
             filename.set_extension("tau");
             filename
         };
-        let module_name = path.last().expect("path is not empty").symbol();
+        let module_name = path.name().symbol();
         let mangled = path
+            .segments()
             .iter()
             .map(|i| mangle::sym(i.name()))
             .collect::<Vec<_>>()
@@ -157,6 +160,10 @@ impl<'a, 'ctx> DeclVisitor<'a> for Header<'ctx> {
         self.environment.module_mut().declare_subspace(module)
     }
 
+    fn visit_module(&mut self, _: &Identifier, _: Source) -> Self::Output {
+        Ok(())
+    }
+
     fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
         let struct_name = struct_.name.symbol();
         let mangled = mangle::tau(&mangle::concat(
@@ -200,12 +207,16 @@ impl<'ctx> DeclFolder for Header<'ctx> {
     type ExprType = Untyped;
     type Output = Result<ResolvedDecl>;
 
-    fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output {
-        Ok(Decl::new(DeclKind::Import(path), source))
+    fn fold_import(&mut self, path: Path, source: Source) -> Self::Output {
+        Ok(import(path, source))
+    }
+
+    fn fold_module(&mut self, name: Identifier, source: Source) -> Self::Output {
+        Ok(module(name, source))
     }
 
     fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, source: Source) -> Self::Output {
-        let (name, fields) = struct_.unfold();
+        let (mut name, fields) = struct_.unfold();
         let mangled = mangle::tau(&mangle::concat(self.environment.module(), name.name()));
         let fields = fold_vec(fields, |(n, t)| self.fold_ast_type(t).map(|t| (n, t)))?;
         let mut struct_ = StructInterface::new(name.clone());
@@ -218,10 +229,8 @@ impl<'ctx> DeclFolder for Header<'ctx> {
             ))?;
         }
         self.context.cache_struct(mangled, Arc::new(struct_));
-        Ok(Decl::new(
-            DeclKind::Struct(StructDecl::new(name.mangle(mangled), fields)),
-            source,
-        ))
+        name.set_name(mangled);
+        Ok(prelude::struct_(StructDecl::new(name, fields), source))
     }
 
     fn fold_function(
@@ -229,7 +238,7 @@ impl<'ctx> DeclFolder for Header<'ctx> {
         func: FuncDecl<Self::DeclType, Self::ExprType>,
         source: Source,
     ) -> Self::Output {
-        let (name, return_type, params, body, modifiers) = func.unfold();
+        let (mut name, return_type, params, body, modifiers) = func.unfold();
         // Don't mangle extern functions
         let mangled = if modifiers.is_extern {
             name.symbol()
@@ -250,21 +259,16 @@ impl<'ctx> DeclFolder for Header<'ctx> {
                 mangled,
                 fn_(arguments, return_type.resolved().clone()),
             ))?;
-        Ok(Decl::new(
-            DeclKind::Func(FuncDecl::new(
-                name.mangle(mangled),
-                return_type,
-                params,
-                body,
-                modifiers,
-            )),
+        name.set_name(mangled);
+        Ok(prelude::func(
+            FuncDecl::new(name, return_type, params, body, modifiers),
             source,
         ))
     }
 
     fn fold_const(
         &mut self,
-        name: Identifier,
+        mut name: Identifier,
         type_: AstTypeDecl<Self::DeclType>,
         initializer: Expr<Self::ExprType>,
         source: Source,
@@ -278,7 +282,7 @@ impl<'ctx> DeclFolder for Header<'ctx> {
                 mangled,
                 type_.resolved().clone(),
             ))?;
-        let name = name.mangle(mangled);
+        name.set_name(mangled);
         Ok(Decl::new(
             DeclKind::Const {
                 name,

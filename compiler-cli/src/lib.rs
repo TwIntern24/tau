@@ -98,7 +98,7 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
         file_id,
         cache.as_ref(),
     ) {
-        Ok((ast, _env)) => match args.code_gen() {
+        Ok((ast, env)) => match args.code_gen() {
             #[cfg(feature = "c")]
             CodeGen::C => {
                 let folder = &args.out_dir()?;
@@ -115,6 +115,9 @@ pub fn compile_file(context: &mut Context, args: &Options) -> DynResult<()> {
                 let module = context.create_module(args.module_name().as_str());
                 let mut emitter = LlvmCodeGen::new(tau_ctx, &context, &module);
                 emitter.fold_ast(ast)?;
+                if let Some(main) = env.main_func() {
+                    emitter.append_main_entry(main.as_str())?
+                }
                 emitter.run_passes();
 
                 let folder = &args.out_dir()?;

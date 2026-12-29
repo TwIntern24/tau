@@ -5,8 +5,9 @@ use tau_core::{
     ast::{
         ast_type::{AstType, AstTypeDecl},
         declaration::{FuncDecl, FuncModifiers, StructDecl},
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::{Literal, Origin},
+        path::Path,
         prelude::*,
     },
     lexer::{Lexer, Source},

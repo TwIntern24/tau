@@ -6,6 +6,7 @@ use crate::{
         declaration::{DeclFolder, FuncDecl, StructDecl},
         expression::Expr,
         fold_vec,
+        path::Path,
         prelude::*,
         statement::{StmtFolder, StmtVisitor},
     },
@@ -31,8 +32,12 @@ impl<'a, 'ctx> DeclFolder for SemanticAnalyzer<'a, 'ctx> {
     type ExprType = Untyped;
     type Output = Result<TypedDecl>;
 
-    fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output {
+    fn fold_import(&mut self, path: Path, source: Source) -> Self::Output {
         Ok(import(path, source))
+    }
+
+    fn fold_module(&mut self, name: Identifier, source: Source) -> Self::Output {
+        Ok(module(name, source))
     }
 
     fn fold_struct(&mut self, s: StructDecl<Self::DeclType>, source: Source) -> Self::Output {

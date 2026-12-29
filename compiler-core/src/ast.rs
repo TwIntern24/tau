@@ -22,6 +22,7 @@ pub mod declaration;
 pub mod expression;
 pub mod identifier;
 pub mod origin;
+pub mod path;
 pub mod prelude;
 pub mod statement;
 

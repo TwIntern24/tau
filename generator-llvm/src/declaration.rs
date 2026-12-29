@@ -7,6 +7,7 @@ use tau_core::{
         declaration::{DeclFolder, DeclVisitor, FuncDecl, StructDecl},
         expression::{Expr, ExprFolder},
         fold_vec,
+        path::Path,
         statement::StmtFolder,
     },
     error::DynResult,
@@ -19,28 +20,21 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
     type ExprType = Typed;
     type Output = DynResult<()>;
 
-    fn visit_import(&mut self, path: &'a [Identifier], _: Source) -> Self::Output {
-        let symbol = path.last().expect("not empty").symbol();
-        match self.tau_ctx.find_module(&symbol) {
-            Some(v) => {
-                let ptr = match v.ast().lock() {
-                    Ok(mut guard) => guard.take(),
-                    Err(_) => unreachable!(),
-                };
-                let ast = match ptr {
-                    Some(ast) => ast,
-                    // Module was already linked, skip.
-                    None => return Ok(()),
-                };
+    fn visit_import(&mut self, path: &'a Path, _: Source) -> Self::Output {
+        let symbol = path.name().symbol();
+        let module = self.tau_ctx.find_module(&symbol).expect("module exists");
 
-                let module = self.context.create_module(symbol.as_str());
-                let mut emitter = LlvmCodeGen::new(self.tau_ctx, self.context, &module);
-                emitter.fold_ast(ast)?;
-                self.structs.extend(emitter.structs);
-                Ok(self.module.link_in_module(module)?)
+        let ptr = module.ast().lock().unwrap();
+        if let Some(ast) = &*ptr {
+            for decl in ast {
+                self.visit_decl(decl)?;
             }
-            None => panic!("not available"),
-        }
+        };
+        Ok(())
+    }
+
+    fn visit_module(&mut self, _: &Identifier, _: Source) -> Self::Output {
+        Ok(())
     }
 
     fn visit_struct(&mut self, struct_: &'a StructDecl<Self::DeclType>, _: Source) -> Self::Output {
@@ -54,6 +48,21 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
         function: &'a FuncDecl<Self::DeclType, Self::ExprType>,
         _: Source,
     ) -> Self::Output {
+        let name = function.name.symbol().as_str();
+        // Check if a function was already declared. This may be the case
+        // because:
+        // - The same function gets imported multiple times directly and/or
+        //   indirectly.
+        // - The same extern function is declared in different modules.
+        // We need to return in these two cases. Furthermore, we expect that
+        // functions in different modules always have different names because of
+        // name mangling. Additionally, we also expect that if a function was
+        // declared mutliple times with the same name, then this error was
+        // reported inside the semantic analyser. Passing an ast that violates
+        // these expections is undefined behaviour.
+        if self.module.get_function(name).is_some() {
+            return Ok(());
+        }
         let arguments = function
             .params
             .iter()
@@ -67,9 +76,7 @@ impl<'a, 'b, 'ctx> DeclVisitor<'a> for LlvmCodeGen<'b, 'ctx> {
             let return_type = self.fold_type(function.return_type.resolved());
             return_type.fn_type(&arguments, is_var_args)
         };
-        let fn_value = self
-            .module
-            .add_function(function.name.symbol().as_str(), fn_type, None);
+        let fn_value = self.module.add_function(name, fn_type, None);
 
         // set argument names
         for (arg, (name, _)) in fn_value.get_param_iter().zip(&function.params) {
@@ -95,8 +102,33 @@ impl<'a, 'ctx> DeclFolder for LlvmCodeGen<'a, 'ctx> {
     type ExprType = Typed;
     type Output = DynResult<()>;
 
-    fn fold_import(&mut self, _: Vec<Identifier>, _: Source) -> Self::Output {
+    fn fold_import(&mut self, _: Path, _: Source) -> Self::Output {
         Ok(())
+    }
+
+    fn fold_module(&mut self, name: Identifier, _: Source) -> Self::Output {
+        let module = self
+            .tau_ctx
+            .find_module(&name.symbol())
+            .expect("module exists");
+
+        let ptr = match module.ast().lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => unreachable!(),
+        };
+        let ast = match ptr {
+            Some(ast) => ast,
+            // Module was already linked, skip.
+            // This may become a hard error in the future.
+            None => return Ok(()),
+        };
+
+        let module = self.context.create_module(name.as_str());
+        module.set_name(name.as_str());
+        let mut emitter = LlvmCodeGen::new(self.tau_ctx, self.context, &module);
+        emitter.fold_ast(ast)?;
+        self.structs.extend(emitter.structs);
+        Ok(self.module.link_in_module(module)?)
     }
 
     fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, _: Source) -> Self::Output {

@@ -1,9 +1,5 @@
 use crate::{
-    ast::{
-        Location, TypedAst, Unfold,
-        ast_type::AstType,
-        identifier::{Identifier, Path},
-    },
+    ast::{Location, TypedAst, Unfold, ast_type::AstType, identifier::Identifier, path::Path},
     error::{Error, Result, diagnostic, error, label},
     lexer::Source,
     type_::{Type, Typed, prelude::*, uid::UniqueIdGenerator},
@@ -13,7 +9,7 @@ use std::{
     fmt::Debug,
     sync::{Arc, Mutex},
 };
-use symbol_table::GlobalSymbol;
+use symbol_table::{GlobalSymbol, static_symbol};
 
 pub mod mangle {
     use super::ModuleInterface;
@@ -341,7 +337,7 @@ impl Environment {
             })
     }
 
-    pub(crate) fn find_item(&self, path: &Path) -> Result<&ItemInterface> {
+    pub fn find_item(&self, path: &Path) -> Result<&ItemInterface> {
         if path.is_qualified() {
             let mut space = self.module() as &ModuleInterface;
             for name in path.subspaces() {
@@ -409,6 +405,13 @@ impl Environment {
 
     pub fn set_return_type(&mut self, type_: Typed) {
         self.return_type = type_;
+    }
+
+    pub fn main_func(&self) -> Option<GlobalSymbol> {
+        self.module()
+            .items
+            .get(&static_symbol!("main"))
+            .map(|main| main.mangled())
     }
 }
 

@@ -176,7 +176,8 @@ impl<'a> Lexer<'a> {
 
         let text = self.view();
         match text {
-            "import" => TokenType::Import,
+            "use" => TokenType::Import,
+            "mod" => TokenType::Module,
             "struct" => TokenType::Struct,
             "io" => TokenType::Io,
             "in" => TokenType::In,

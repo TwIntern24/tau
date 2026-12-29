@@ -55,6 +55,7 @@ pub enum TokenType {
 
     // Keywords
     Import,
+    Module,
     Io,
     In,
     Function,
@@ -134,7 +135,8 @@ impl Display for TokenType {
             Self::Ref => write!(f, "'&'"),
 
             // Keywords
-            Self::Import => write!(f, "'import'"),
+            Self::Import => write!(f, "'use'"),
+            Self::Module => write!(f, "'mod'"),
             Self::Io => write!(f, "'io'"),
             Self::In => write!(f, "'in'"),
             Self::Function => write!(f, "'fn'"),

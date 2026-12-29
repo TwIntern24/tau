@@ -76,6 +76,30 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
         }
     }
 
+    pub fn append_main_entry(&self, entry_name: &str) -> DynResult<()> {
+        if let Some(fn_val) = self.module.get_function(entry_name) {
+            let main_fn =
+                self.module
+                    .add_function("main", fn_val.get_type(), Some(fn_val.get_linkage()));
+
+            let context = self.module.get_context();
+            let builder = context.create_builder();
+
+            let entry = context.append_basic_block(main_fn, "entry");
+            builder.position_at_end(entry);
+
+            let call = builder.build_call(fn_val, &[], "call_main")?;
+
+            if let Some(basic) = call.try_as_basic_value().basic() {
+                builder.build_return(Some(&basic))?;
+            } else {
+                builder.build_return(None)?;
+            }
+        }
+
+        Ok(())
+    }
+
     /// Optimize llvm for the default triple.
     pub fn run_passes(&self) {
         let passes: &[&str] = &["reassociate", "gvn", "simplifycfg", "mem2reg"];

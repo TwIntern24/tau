@@ -4,8 +4,8 @@ use crate::{
         Identifier, Location, TypedExpr,
         expression::{Expr, ExprFolder, TypedExprVisitor},
         fold_vec,
-        identifier::Path,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
         prelude::*,
     },
     error::{Error, Result, diagnostic, error, label, primary},
@@ -308,7 +308,7 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         let struct_interface = self
             .context
             .find_struct(&mangled)
-            .unwrap_or_else(|| panic!("expected struct {} exists", &mangled))
+            .unwrap_or_else(|| panic!("expected struct {} exists", mangled))
             .clone();
         for (name, expr) in fields {
             let item = struct_interface.find_item(&name)?;

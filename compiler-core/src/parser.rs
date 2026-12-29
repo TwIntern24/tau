@@ -5,8 +5,9 @@ use crate::{
         Location, UntypedDecl, UntypedExpr, UntypedStmt,
         ast_type::{AstType, AstTypeDecl},
         declaration::{DeclKind, FuncDecl, FuncModifiers, StructDecl},
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::Origin,
+        path::Path,
         prelude::*,
         statement::StmtKind,
     },
@@ -116,6 +117,7 @@ where
             ),
             TokenType::Function => self.decl_function(token.clone(), FuncModifiers::default()),
             TokenType::Import => self.decl_import(token),
+            TokenType::Module => self.decl_module(token),
             TokenType::Struct => self.decl_struct(token),
             token_type => error(diagnostic(
                 format!("found {} expected declaration", token_type),
@@ -250,25 +252,24 @@ where
     }
 
     fn decl_import(&mut self, start: Token) -> Result<UntypedDecl> {
-        let mut path = Vec::new();
-        loop {
-            path.push(Identifier::try_from(self.advance()?)?);
-            if *self.peek()?.token_type() == TokenType::Dot {
-                self.advance()?;
-            } else {
-                break;
-            }
+        let mut path = Path::new(Identifier::try_from(self.advance()?)?);
+        while *self.peek()?.token_type() == TokenType::Access {
+            self.advance()?;
+            path.join(Identifier::try_from(self.advance()?)?);
         }
         let end = self.consume(&TokenType::Semicolon)?;
         let source = start.merge(&end);
         Ok(UntypedDecl::new(DeclKind::Import(path), source))
     }
 
+    fn decl_module(&mut self, start: Token) -> Result<UntypedDecl> {
+        let name = Identifier::try_from(self.advance()?)?;
+        let end = self.consume(&TokenType::Semicolon)?;
+        Ok(module(name, start.merge(&end)))
+    }
+
     fn decl_struct(&mut self, start: Token) -> Result<UntypedDecl> {
-        let name = self.advance()?;
-        if !name.token_type().is_identifier() {
-            return error(diagnostic("expected a struct identifier", &name));
-        };
+        let name = Identifier::try_from(self.advance()?)?;
         self.consume(&TokenType::BraceLeft)?;
 
         let mut fields = Vec::new();
@@ -282,7 +283,6 @@ where
 
         let end = self.consume(&TokenType::BraceRight)?;
         let source = start.merge(&end);
-        let name = Identifier::try_from(name)?;
         Ok(UntypedDecl::new(
             DeclKind::Struct(StructDecl { name, fields }),
             source,
@@ -866,15 +866,15 @@ where
     fn unwind_stmt(&mut self) {
         let mut open = 0;
         while let Ok(v) = self.advance() {
-            match v.token_type() {
-                &TokenType::BraceLeft => open += 1,
-                &TokenType::BraceRight => {
+            match *v.token_type() {
+                TokenType::BraceLeft => open += 1,
+                TokenType::BraceRight => {
                     open -= 1;
                     if open <= 0 {
                         break;
                     }
                 }
-                &TokenType::Semicolon => break,
+                TokenType::Semicolon => break,
                 _ => {}
             }
         }

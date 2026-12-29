@@ -3,15 +3,20 @@ use crate::{
         ast_type::AstTypeDecl,
         declaration::{Decl, DeclKind, FuncDecl, StructDecl},
         expression::{Expr, ExprKind},
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
         statement::{Stmt, StmtKind},
     },
     lexer::Source,
 };
 
-pub fn import<D, E>(path: Vec<Identifier>, source: Source) -> Decl<D, E> {
+pub fn import<D, E>(path: Path, source: Source) -> Decl<D, E> {
     Decl::new(DeclKind::Import(path), source)
+}
+
+pub fn module<D, E>(name: Identifier, source: Source) -> Decl<D, E> {
+    Decl::new(DeclKind::Module { name }, source)
 }
 
 pub fn struct_<D, E>(struct_: StructDecl<D>, source: Source) -> Decl<D, E> {
@@ -21,6 +26,18 @@ pub fn struct_<D, E>(struct_: StructDecl<D>, source: Source) -> Decl<D, E> {
 pub fn func<D, E>(func: FuncDecl<D, E>, source: Source) -> Decl<D, E> {
     Decl::new(DeclKind::Func(func), source)
 }
+
+/*pub fn main(start: Identifier) -> Decl<Typed, Typed> {
+    let source = start.source();
+    let return_type = type_::prelude::i32();
+    func(FuncDecl {
+        name: Identifier::new(static_symbol!("main"), source),
+        return_type: AstTypeDecl::new(),
+        params: Vec::new(),
+        body: vec![return_(Some(call(Path::new(start), vec![], source, return_type)), source)],
+        modifiers: FuncModifiers::new(false, true),
+    }, source)
+}*/
 
 pub fn const_<D, E>(
     name: Identifier,

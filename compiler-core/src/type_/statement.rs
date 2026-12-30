@@ -44,7 +44,7 @@ impl<'a, 'ctx> StmtFolder for SemanticAnalyzer<'a, 'ctx> {
                             &name,
                         ))
                         .with_label(label(
-                            format!("initializer has type {}", &type_),
+                            format!("initializer has type {}", type_),
                             &initializer,
                         )),
                 )

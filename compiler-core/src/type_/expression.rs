@@ -11,10 +11,10 @@ use crate::{
     error::{Error, Result, diagnostic, error, label, primary},
     lexer::Source,
     type_::{
-        Type, Typed, Untyped, collapse_links,
+        Type, Typed, Untyped,
         environment::{Item, Namespace},
         prelude::*,
-        unify, with_collapsed_links
+        unify, with_collapsed_links,
     },
 };
 use codespan_reporting::diagnostic::Diagnostic;
@@ -203,7 +203,7 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
         })?;
         let struct_ = self
             .context
-            .find_struct(name)
+            .find_struct(&name)
             .unwrap_or_else(|| panic!("expected struct {} exists", name));
         let type_ = struct_.find_item(&right)?.type_().clone();
         Ok(access_struct(left, right, type_))
@@ -312,7 +312,7 @@ impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
             .clone();
         for (name, expr) in fields {
             let item = struct_interface.find_item(&name)?;
-            let expected = item.type_().clone();
+            let expected = item.type_();
             let expr = self.infer_and_unify(expr, expected)?;
             unify(expr.type_(), expected).map_err(|m| SemanticAnalyzer::not_unified(m, &expr))?;
             folded.push((name, expr));
@@ -538,7 +538,6 @@ impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
         with_collapsed_links(type_, |type_| match value.kind() {
             Literal::Int(_) => {
                 if type_.is_unbound() {
-                    dbg!(type_);
                     Err(Error::from(vec![
                         diagnostic("type annotations needed", value.source()).with_label(label(
                             "exact size (e.g. i64) must be known here",

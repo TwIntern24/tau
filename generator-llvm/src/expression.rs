@@ -46,7 +46,7 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
                 let struct_name =
                     with_collapsed_links(left.type_(), |type_| match type_.as_ref() {
                         Type::Named { name, .. } => Ok(*name),
-                        _ => return Err("Expected struct expression"),
+                        _ => Err("Expected struct expression"),
                     })?;
 
                 let index = *self
@@ -69,7 +69,7 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
             ExprKind::IndexArray { object, index, .. } => {
                 let object_type = with_collapsed_links(object.type_(), |object_type| {
                     match object_type.as_ref() {
-                        Type::Array { .. } => Ok(self.fold_type(&object_type)),
+                        Type::Array { .. } => Ok(self.fold_type(object_type)),
                         _ => Err("Cannot index this expression"),
                     }
                 })?;
@@ -403,8 +403,12 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
 
         let mut aggregate = struct_type.const_zero();
 
+        let struct_fields = self
+            .structs
+            .get(&struct_name)
+            .ok_or_else(|| format!("Unknown struct {}", struct_name))?
+            .clone();
         for (name, expr) in fields {
-            let struct_fields = self.structs.get(&struct_name).ok_or("Unknown struct")?;
             let index = *struct_fields
                 .get(&name.symbol())
                 .ok_or("Unknown struct field")?;
@@ -414,7 +418,8 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
             // Insert the init into the struct
             aggregate = self
                 .builder
-                .build_insert_value(aggregate, value, index, "insert")?
+                .build_insert_value(aggregate, value, index, "struct.init")
+                .expect("Struct index is inside range")
                 .into_struct_value();
         }
 

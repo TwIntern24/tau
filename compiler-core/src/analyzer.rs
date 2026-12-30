@@ -6,7 +6,7 @@ use crate::{
         expression::ExprFolder, fold_vec,
     },
     context::Context,
-    error::{Error, Result, diagnostic, label, primary},
+    error::{Error, Result, diagnostic, label},
     type_::{Typed, environment::Environment, unify},
 };
 

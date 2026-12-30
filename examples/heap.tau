@@ -45,8 +45,8 @@ fn new() -> List =
 /// Creates a new node with the given value on the heap.
 fn node(next: *Node, value: f64) -> *Node {
   let new = malloc(16);
-  (*new).next = next;
-  (*new).value = value;
+  *new.next = next;
+  *new.value = value;
   return new;
 }
 

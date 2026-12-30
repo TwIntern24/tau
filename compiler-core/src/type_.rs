@@ -402,11 +402,11 @@ fn unify_type_var(lock: &RwLock<TypeVar>, expected: &Typed) -> Result<(), String
         }
     };
 
-    return match type_var {
+    match type_var {
         TypeVar::Link { type_: t } => unify(&t, expected),
 
         TypeVar::Unbound { id } => {
-            unify_unbound_type(&expected, id)?;
+            unify_unbound_type(expected, id)?;
 
             with_collapsed_links(expected, |expected| {
                 let link = if let Type::Var { type_: lock } = expected.deref()
@@ -437,7 +437,7 @@ fn unify_type_var(lock: &RwLock<TypeVar>, expected: &Typed) -> Result<(), String
 
             Err("could not unify".to_string())
         }
-    };
+    }
 }
 
 fn unify_congrete(unified: &Typed, expected: &Typed) -> Result<(), String> {
@@ -499,10 +499,10 @@ fn unify_congrete(unified: &Typed, expected: &Typed) -> Result<(), String> {
             if size1 != size2 {
                 return Err("arrays don't have the same size".to_string());
             }
-            unify(&unified, &expected)
+            unify(unified, expected)
         }
 
-        _ => Err(format!("expected {}, got {}", unified, expected)),
+        _ => Err(format!("expected {}, got {}", expected, unified)),
     }
 }
 

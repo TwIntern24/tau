@@ -6,6 +6,7 @@ use crate::{
         declaration::{DeclFolder, FuncDecl, StructDecl},
         expression::Expr,
         fold_vec,
+        path::Path,
         prelude::*,
         statement::{StmtFolder, StmtVisitor},
     },
@@ -15,7 +16,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
-impl<'a> SemanticAnalyzer<'a> {
+impl<'a, 'ctx> SemanticAnalyzer<'a, 'ctx> {
     pub(crate) fn fold_ast_type(
         &self,
         ast_type: AstTypeDecl<Untyped>,
@@ -26,13 +27,17 @@ impl<'a> SemanticAnalyzer<'a> {
     }
 }
 
-impl<'a> DeclFolder for SemanticAnalyzer<'a> {
+impl<'a, 'ctx> DeclFolder for SemanticAnalyzer<'a, 'ctx> {
     type DeclType = Typed;
     type ExprType = Untyped;
     type Output = Result<TypedDecl>;
 
-    fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output {
+    fn fold_import(&mut self, path: Path, source: Source) -> Self::Output {
         Ok(import(path, source))
+    }
+
+    fn fold_module(&mut self, name: Identifier, source: Source) -> Self::Output {
+        Ok(module(name, source))
     }
 
     fn fold_struct(&mut self, s: StructDecl<Self::DeclType>, source: Source) -> Self::Output {
@@ -50,7 +55,7 @@ impl<'a> DeclFolder for SemanticAnalyzer<'a> {
         self.environment.begin_scope(HashMap::new());
         for (name, type_) in &params {
             self.environment
-                .declare_var(name, type_.resolved().clone())?
+                .declare_var(name.clone(), type_.resolved().clone())?
         }
         self.environment
             .set_return_type(return_type.resolved().clone());

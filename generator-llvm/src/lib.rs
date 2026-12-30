@@ -17,6 +17,7 @@ use tau_core::{
         declaration::{DeclFolder, DeclVisitor},
         fold_vec,
     },
+    context::Context as TauContext,
     error::DynResult,
     type_::{Primitive, Type, TypeVar, Typed},
 };
@@ -26,6 +27,7 @@ mod expression;
 mod statement;
 
 pub struct LlvmCodeGen<'a, 'ctx> {
+    pub tau_ctx: &'a TauContext,
     pub context: &'ctx Context,
     pub module: &'a Module<'ctx>,
     pub builder: Builder<'ctx>,
@@ -42,8 +44,9 @@ pub struct LlvmCodeGen<'a, 'ctx> {
 
 impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
     /// Creates a new instance from the given llvm context and module.
-    pub fn new(context: &'ctx Context, module: &'a Module<'ctx>) -> Self {
+    pub fn new(tau_ctx: &'a TauContext, context: &'ctx Context, module: &'a Module<'ctx>) -> Self {
         Self {
+            tau_ctx,
             context,
             module,
             builder: context.create_builder(),
@@ -71,6 +74,30 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
             scopes: Vec::new(),
             loops: Vec::new(),
         }
+    }
+
+    pub fn append_main_entry(&self, entry_name: &str) -> DynResult<()> {
+        if let Some(fn_val) = self.module.get_function(entry_name) {
+            let main_fn =
+                self.module
+                    .add_function("main", fn_val.get_type(), Some(fn_val.get_linkage()));
+
+            let context = self.module.get_context();
+            let builder = context.create_builder();
+
+            let entry = context.append_basic_block(main_fn, "entry");
+            builder.position_at_end(entry);
+
+            let call = builder.build_call(fn_val, &[], "call_main")?;
+
+            if let Some(basic) = call.try_as_basic_value().basic() {
+                builder.build_return(Some(&basic))?;
+            } else {
+                builder.build_return(None)?;
+            }
+        }
+
+        Ok(())
     }
 
     /// Optimize llvm for the default triple.
@@ -143,10 +170,9 @@ impl<'a, 'ctx> LlvmCodeGen<'a, 'ctx> {
                 },
                 Err(_) => unreachable!(),
             },
-            Type::Array { type_, size } => self
-                .fold_type(type_)
-                .array_type(*size as u32)
-                .as_basic_type_enum(),
+            Type::Array { type_, size } => {
+                self.fold_type(type_).array_type(*size).as_basic_type_enum()
+            }
             Type::Ptr { .. } => Context::ptr_type(self.context, AddressSpace::default()).into(),
             Type::Fn { .. } => panic!("functions are not basic types"),
         }

@@ -4,18 +4,23 @@ use crate::{
         Identifier, Location, TypedExpr,
         expression::{Expr, ExprFolder, TypedExprVisitor},
         fold_vec,
-        identifier::Path,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
         prelude::*,
     },
     error::{Error, Result, diagnostic, error, label, primary},
     lexer::Source,
-    type_::{Type, Typed, Untyped, prelude::*, unify, with_collapsed_links},
+    type_::{
+        Type, Typed, Untyped, collapse_links,
+        environment::{Item, Namespace},
+        prelude::*,
+        unify, with_collapsed_links
+    },
 };
 use codespan_reporting::diagnostic::Diagnostic;
 use std::ops::Deref;
 
-impl<'a> ExprFolder for SemanticAnalyzer<'a> {
+impl<'a, 'ctx> ExprFolder for SemanticAnalyzer<'a, 'ctx> {
     type Type = Untyped;
     type Output = Result<TypedExpr>;
 
@@ -197,10 +202,10 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
             ),
         })?;
         let struct_ = self
-            .environment
-            .module()
-            .find_struct(&Identifier::new(name, left.source()))?;
-        let type_ = struct_.find_item(&right)?.kind().clone();
+            .context
+            .find_struct(name)
+            .unwrap_or_else(|| panic!("expected struct {} exists", name));
+        let type_ = struct_.find_item(&right)?.type_().clone();
         Ok(access_struct(left, right, type_))
     }
 
@@ -229,12 +234,12 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
     ) -> Self::Output {
         let arguments = fold_vec(arguments, |expr| self.infer(expr))?;
 
-        let type_def = self.environment.find_symbol(&path)?;
+        let type_def = self.environment.find_item(&path)?;
 
         if let Type::Fn {
             arguments: expected,
             return_,
-        } = type_def.kind().as_ref()
+        } = type_def.type_().as_ref()
         {
             if arguments.len() != expected.len() {
                 return error(diagnostic("argument len differs", &path));
@@ -251,7 +256,12 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
                     )
                 })?;
             }
-            Ok(call(path, arguments, source, return_.clone()))
+            Ok(call(
+                path.mangle(type_def.mangled()),
+                arguments,
+                source,
+                return_.clone(),
+            ))
         } else {
             error(diagnostic("callee is not a function", &path))
         }
@@ -292,17 +302,22 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
         _: Self::Type,
     ) -> Self::Output {
         let mut folded = Vec::with_capacity(fields.len());
+        let type_def = self.environment.find_item(&path)?;
+        let mangled = type_def.mangled();
+        let type_ = type_def.type_().clone();
+        let struct_interface = self
+            .context
+            .find_struct(&mangled)
+            .unwrap_or_else(|| panic!("expected struct {} exists", mangled))
+            .clone();
         for (name, expr) in fields {
-            let expr = self.infer(expr)?;
-            // TODO: remove unwrap
-            let struct_interface = self.environment.find_struct(&path).unwrap();
-            let type_def = struct_interface.find_item(&name)?;
-            let expected = type_def.kind();
+            let item = struct_interface.find_item(&name)?;
+            let expected = item.type_().clone();
+            let expr = self.infer_and_unify(expr, expected)?;
             unify(expr.type_(), expected).map_err(|m| SemanticAnalyzer::not_unified(m, &expr))?;
             folded.push((name, expr));
         }
-        let type_def = self.environment.find_symbol(&path)?;
-        Ok(create_struct(path, folded, source, type_def.kind().clone()))
+        Ok(create_struct(path.mangle(mangled), folded, source, type_))
     }
 
     fn fold_ternary(
@@ -349,11 +364,11 @@ impl<'a> ExprFolder for SemanticAnalyzer<'a> {
 
     fn fold_variable(&mut self, path: Path, _: Self::Type) -> Self::Output {
         let origin = self.environment.find_var(&path)?;
-        Ok(variable(path, link(origin.kind().clone())))
+        Ok(variable(path, link(origin.type_().clone())))
     }
 }
 
-impl<'a, 'b> TypedExprVisitor<'a> for SemanticAnalyzer<'b> {
+impl<'a, 'b, 'ctx> TypedExprVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
     type Type = Typed;
     type Output = Result<()>;
 

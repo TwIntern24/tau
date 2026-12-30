@@ -33,6 +33,8 @@ pub use prelude::*;
 pub use primitive::Primitive;
 pub use type_var::{TypeVar, with_collapsed_links};
 
+use environment::mangle;
+
 #[derive(Clone, Debug)]
 pub enum Type {
     Primitive(Primitive),
@@ -347,7 +349,7 @@ impl fmt::Display for Type {
                     Primitive::Str => "str",
                 }
             ),
-            Self::Named { name, .. } => write!(formatter, "{}", name),
+            Self::Named { name, .. } => write!(formatter, "{}", mangle::demangle(name.as_str())),
             Self::Fn { arguments, return_ } => {
                 for argument in arguments {
                     write!(formatter, "{} -> ", argument)?;

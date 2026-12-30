@@ -5,12 +5,13 @@ use crate::{
         Location, UntypedDecl, UntypedExpr, UntypedStmt,
         ast_type::{AstType, AstTypeDecl},
         declaration::{DeclKind, FuncDecl, FuncModifiers, StructDecl},
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::Origin,
+        path::Path,
         prelude::*,
         statement::StmtKind,
     },
-    error::{Error, Result, diagnostic, error, label},
+    error::{Error, Result, diagnostic, error},
     lexer::{Source, Token, TokenType},
     type_::{prelude::*, primitive::Primitive},
 };
@@ -67,12 +68,14 @@ where
     pub fn parse(mut self) -> Result<Vec<UntypedDecl>> {
         let mut declarations = Vec::new();
         let mut errors = Error::default();
-        while self.has_next() {
+        while self.has_next() && *self.peek()?.token_type() != TokenType::Eof {
             match self.decl() {
                 Ok(declaration) => declarations.push(declaration),
                 Err(error) => {
                     errors.extend(error);
-                    self.unwind_decl();
+                    if self.has_next() {
+                        self.unwind_decl();
+                    }
                 }
             }
         }
@@ -96,9 +99,6 @@ where
     /// - Public (coming soon)
     pub fn decl(&mut self) -> Result<UntypedDecl> {
         let token = self.advance()?;
-        if token.token_type() == &TokenType::Eof {
-            return error(diagnostic("found eof but expected a token", &token));
-        }
         match token.token_type() {
             TokenType::Const => self.decl_const(token),
             TokenType::Extern => self.decl_modifier(
@@ -117,6 +117,7 @@ where
             ),
             TokenType::Function => self.decl_function(token.clone(), FuncModifiers::default()),
             TokenType::Import => self.decl_import(token),
+            TokenType::Module => self.decl_module(token),
             TokenType::Struct => self.decl_struct(token),
             token_type => error(diagnostic(
                 format!("found {} expected declaration", token_type),
@@ -126,9 +127,9 @@ where
     }
 
     fn decl_const(&mut self, start: Token) -> Result<UntypedDecl> {
-        let (name, type_) = with_source(self.decl_type_def(), &start)?;
+        let (name, type_) = self.decl_type_def()?;
         self.consume(&TokenType::Set)?;
-        let initializer = with_source(self.expr(), &start)?;
+        let initializer = self.expr()?;
         let end = self.consume(&TokenType::Semicolon)?;
         let source = start.merge(&end);
         Ok(UntypedDecl::new(
@@ -142,7 +143,7 @@ where
     }
 
     fn decl_modifier(&mut self, start: Token, modifiers: FuncModifiers) -> Result<UntypedDecl> {
-        let token = with_source(self.advance(), &start)?;
+        let token = self.advance()?;
         match token.token_type() {
             TokenType::Extern => {
                 if modifiers.is_extern {
@@ -184,24 +185,22 @@ where
             return error(diagnostic("expected an function identifier", &name));
         }
 
-        let open = self.consume(&TokenType::ParenLeft)?;
+        self.consume(&TokenType::ParenLeft)?;
         let mut params = Vec::new();
         while *self.peek()?.token_type() != TokenType::ParenRight {
-            params.push(with_source(self.decl_type_def(), &open)?);
-            if *with_source(self.peek(), &open)?.token_type() != TokenType::ParenRight {
+            params.push(self.decl_type_def()?);
+            if *self.peek()?.token_type() != TokenType::ParenRight {
                 self.consume(&TokenType::Comma)?;
             }
         }
         let open = self.consume(&TokenType::ParenRight)?;
 
-        let return_type = AstTypeDecl::from(
-            if *with_source(self.peek(), &open)?.token_type() == TokenType::To {
-                self.consume(&TokenType::To)?;
-                self.decl_type()?
-            } else {
-                (AstType::Primitive(Primitive::Void), open.source())
-            },
-        );
+        let return_type = AstTypeDecl::from(if *self.peek()?.token_type() == TokenType::To {
+            self.consume(&TokenType::To)?;
+            self.decl_type()?
+        } else {
+            (AstType::Primitive(Primitive::Void), open.source())
+        });
 
         let (body, end) = if modifiers.is_extern {
             let end = self.consume(&TokenType::Semicolon)?;
@@ -228,7 +227,7 @@ where
         if has_brace {
             let start = self.consume(&TokenType::BraceLeft)?;
             let body = self.stmt_list()?;
-            let end = with_source(self.consume(&TokenType::BraceRight), &start)?;
+            let end = self.consume(&TokenType::BraceRight)?;
             Ok((body, start.merge(&end)))
         } else {
             self.decl_expr_body()
@@ -238,13 +237,13 @@ where
     fn decl_expr_body(&mut self) -> Result<(Vec<UntypedStmt>, Source)> {
         let start = self.consume(&TokenType::Set)?;
         let mut body = Vec::new();
-        let has_let = *with_source(self.peek(), &start)?.token_type() == TokenType::Let;
+        let has_let = *self.peek()?.token_type() == TokenType::Let;
         if has_let {
-            let open = self.advance()?;
-            while *with_source(self.peek(), &open)?.token_type() != TokenType::In {
+            self.advance()?;
+            while *self.peek()?.token_type() != TokenType::In {
                 body.push(self.stmt_let(true)?);
             }
-            with_source(self.consume(&TokenType::In), &open)?;
+            self.consume(&TokenType::In)?;
         }
         let value = self.expr()?;
         let source = value.source();
@@ -253,25 +252,24 @@ where
     }
 
     fn decl_import(&mut self, start: Token) -> Result<UntypedDecl> {
-        let mut path = Vec::new();
-        loop {
-            path.push(Identifier::try_from(self.advance()?)?);
-            if *self.peek()?.token_type() == TokenType::Dot {
-                self.advance()?;
-            } else {
-                break;
-            }
+        let mut path = Path::new(Identifier::try_from(self.advance()?)?);
+        while *self.peek()?.token_type() == TokenType::Access {
+            self.advance()?;
+            path.join(Identifier::try_from(self.advance()?)?);
         }
         let end = self.consume(&TokenType::Semicolon)?;
         let source = start.merge(&end);
         Ok(UntypedDecl::new(DeclKind::Import(path), source))
     }
 
+    fn decl_module(&mut self, start: Token) -> Result<UntypedDecl> {
+        let name = Identifier::try_from(self.advance()?)?;
+        let end = self.consume(&TokenType::Semicolon)?;
+        Ok(module(name, start.merge(&end)))
+    }
+
     fn decl_struct(&mut self, start: Token) -> Result<UntypedDecl> {
-        let name = self.advance()?;
-        if !name.token_type().is_identifier() {
-            return error(diagnostic("expected a struct identifier", &name));
-        };
+        let name = Identifier::try_from(self.advance()?)?;
         self.consume(&TokenType::BraceLeft)?;
 
         let mut fields = Vec::new();
@@ -285,7 +283,6 @@ where
 
         let end = self.consume(&TokenType::BraceRight)?;
         let source = start.merge(&end);
-        let name = Identifier::try_from(name)?;
         Ok(UntypedDecl::new(
             DeclKind::Struct(StructDecl { name, fields }),
             source,
@@ -441,7 +438,9 @@ where
                 Ok(statement) => statements.push(statement),
                 Err(error) => {
                     errors.extend(error);
-                    self.unwind_stmt();
+                    if self.has_next() {
+                        self.unwind_stmt();
+                    }
                 }
             }
         }
@@ -764,7 +763,7 @@ where
     /// path "{" (name "=" expr)? ("," name "=" expr)* ","? "}"
     /// ```
     fn expr_create_struct(&mut self, name: Path) -> Result<UntypedExpr> {
-        let current = self.consume(&TokenType::BraceLeft)?;
+        self.consume(&TokenType::BraceLeft)?;
         let mut fields = Vec::new();
         while *self.peek()?.token_type() != TokenType::BraceRight {
             let name = self.advance()?;
@@ -782,8 +781,8 @@ where
                 self.consume(&TokenType::Comma)?;
             }
         }
-        self.consume(&TokenType::BraceRight)?;
-        let source = name.merge(&current);
+        let end = self.consume(&TokenType::BraceRight)?;
+        let source = name.merge(&end);
 
         Ok(create_struct(name, fields, source, ()))
     }
@@ -867,15 +866,15 @@ where
     fn unwind_stmt(&mut self) {
         let mut open = 0;
         while let Ok(v) = self.advance() {
-            match v.token_type() {
-                &TokenType::BraceLeft => open += 1,
-                &TokenType::BraceRight => {
+            match *v.token_type() {
+                TokenType::BraceLeft => open += 1,
+                TokenType::BraceRight => {
                     open -= 1;
                     if open <= 0 {
                         break;
                     }
                 }
-                &TokenType::Semicolon => break,
+                TokenType::Semicolon => break,
                 _ => {}
             }
         }
@@ -926,11 +925,7 @@ where
         if next.token_type() != expected {
             // The consumed token was not of the expected type
             return error(diagnostic(
-                format!(
-                    "expected {} but found {}",
-                    expected.clone(),
-                    next.token_type()
-                ),
+                format!("expected {} but found {}", expected, next.token_type()),
                 &next,
             ));
         }
@@ -942,7 +937,7 @@ where
     fn advance(&mut self) -> Result<Token> {
         self.tokens
             .next()
-            .ok_or_else(|| Error::new(Diagnostic::error().with_message("unexpected eof")))?
+            .ok_or_else(|| panic!("unexpected eof")as Vec<_>/*Error::new(Diagnostic::error().with_message("unexpected eof (advance)"))*/)?
     }
 
     /// Returns but does not consume the next token. Throws an error if no next
@@ -950,7 +945,7 @@ where
     fn peek(&mut self) -> Result<&Token> {
         self.tokens
             .peek()
-            .ok_or_else(|| Error::new(Diagnostic::error().with_message("unexpected eof")))?
+            .ok_or_else(|| Error::new(Diagnostic::error().with_message("unexpected eof (peek)")))?
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -959,14 +954,4 @@ where
     fn has_next(&mut self) -> bool {
         self.tokens.peek().is_some()
     }
-}
-
-/// If the result is an error, adds the given source to the last diagnostic.
-/// This is used to add a source location to eof errors that normally don't have
-/// a meaningful location.
-fn with_source<T>(result: Result<T>, source: impl Into<Source>) -> Result<T> {
-    result.map_err(|mut error: Error| {
-        error.add_label(label("unclosed token", source));
-        error
-    })
 }

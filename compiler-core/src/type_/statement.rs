@@ -14,7 +14,7 @@ use crate::{
     type_::{Typed, Untyped, prelude::*, unify},
 };
 
-impl<'a> StmtFolder for SemanticAnalyzer<'a> {
+impl<'a, 'ctx> StmtFolder for SemanticAnalyzer<'a, 'ctx> {
     type Type = Untyped;
     type Output = Result<TypedStmt>;
 
@@ -53,8 +53,8 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
         } else {
             None
         };
-        self.environment.declare_var(&name, type_.clone())?;
-        Ok(let_(name, declared, initializer, source, type_.clone()))
+        self.environment.declare_var(name.clone(), type_.clone())?;
+        Ok(let_(name, declared, initializer, source, type_))
     }
 
     fn fold_return(&mut self, value: Option<Expr<Self::Type>>, source: Source) -> Self::Output {
@@ -109,7 +109,7 @@ impl<'a> StmtFolder for SemanticAnalyzer<'a> {
     }
 }
 
-impl<'a, 'b> StmtVisitor<'a> for SemanticAnalyzer<'b> {
+impl<'a, 'b, 'ctx> StmtVisitor<'a> for SemanticAnalyzer<'b, 'ctx> {
     type Type = Typed;
     type Output = Result<()>;
 

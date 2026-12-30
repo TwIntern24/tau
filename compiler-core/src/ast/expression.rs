@@ -1,8 +1,9 @@
 use crate::{
     ast::{
         Location, Unfold,
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
     },
     lexer::Source,
 };

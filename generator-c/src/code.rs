@@ -8,8 +8,9 @@ use tau_core::{
         ast_type::AstTypeDecl,
         declaration::{DeclVisitor, FuncDecl, StructDecl},
         expression::{Expr, TypedExprVisitor},
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
         statement::{Stmt, StmtVisitor},
     },
     error::DynResult,
@@ -300,7 +301,11 @@ impl<'a> DeclVisitor<'a> for CCodeGenerator {
     type ExprType = Typed;
     type Output = Option<CSourceCode>;
 
-    fn visit_import(&mut self, _: &[Identifier], _: Source) -> Self::Output {
+    fn visit_import(&mut self, _: &Path, _: Source) -> Self::Output {
+        None
+    }
+
+    fn visit_module(&mut self, _: &Identifier, _: Source) -> Self::Output {
         None
     }
 

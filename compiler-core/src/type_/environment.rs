@@ -1,24 +1,150 @@
 use crate::{
-    ast::{
-        Location, Unfold,
-        ast_type::AstType,
-        identifier::{Identifier, Path},
-        origin::Origin,
-    },
+    ast::{Location, TypedAst, Unfold, ast_type::AstType, identifier::Identifier, path::Path},
     error::{Error, Result, diagnostic, error, label},
     lexer::Source,
     type_::{Type, Typed, prelude::*, uid::UniqueIdGenerator},
 };
-use std::{collections::HashMap, sync::Arc};
-use symbol_table::GlobalSymbol;
+use std::{
+    collections::HashMap,
+    fmt::Debug,
+    sync::{Arc, Mutex},
+};
+use symbol_table::{GlobalSymbol, static_symbol};
 
-pub type TypeDefinition = Origin<Typed>;
-pub type Scope = HashMap<GlobalSymbol, TypeDefinition>;
+pub mod mangle {
+    use super::ModuleInterface;
+    use symbol_table::GlobalSymbol;
 
-pub trait Namespace {
-    fn find_symbol(&self, name: &Identifier) -> Result<&TypeDefinition>;
+    pub fn sym(sym: &str) -> String {
+        format!("{}{}", sym.len(), sym)
+    }
 
-    fn find_subspace(&self, name: &Identifier) -> Result<&dyn Namespace>;
+    pub fn concat(module: &ModuleInterface, sym: &str) -> String {
+        format!("{}{}", module.mangled, self::sym(sym))
+    }
+
+    // https://en.wikipedia.org/wiki/Name_mangling#Complex_example
+    pub fn tau(mangled: &str) -> GlobalSymbol {
+        GlobalSymbol::from(format!("_TN{}", mangled))
+    }
+
+    pub fn demangle(mangled: &str) -> String {
+        // How many chars of the identifier are left?
+        let mut len = 0;
+        let mut state = Option::None;
+
+        // prefix _TN
+        mangled
+            .chars()
+            .skip(3)
+            .filter_map(|c| match &mut state {
+                None => {
+                    if let Some(d) = c.to_digit(10) {
+                        len *= 10;
+                        len += d;
+                    } else {
+                        let mut buf = String::with_capacity(len as usize);
+                        buf.push(c);
+                        state = Some(buf);
+                        len -= 1;
+                    }
+                    None
+                }
+                Some(buf) => {
+                    buf.push(c);
+                    len -= 1;
+                    if len == 0 { state.take() } else { None }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+}
+
+pub type Scope = HashMap<GlobalSymbol, ItemInterface>;
+
+pub trait Named {
+    fn id(&self) -> &Identifier;
+
+    fn name(&self) -> GlobalSymbol {
+        self.id().symbol()
+    }
+}
+
+impl<T: ?Sized + Named> Location for T {
+    fn source(&self) -> Source {
+        self.id().source()
+    }
+}
+
+pub trait Item: Debug + Named {
+    fn mangled(&self) -> GlobalSymbol;
+
+    fn type_(&self) -> &Typed;
+}
+
+pub trait Namespace: Debug + Named {
+    fn find_item(&self, name: &Identifier) -> Result<&ItemInterface> {
+        self.items()
+            .get(&name.symbol())
+            .ok_or_else(|| self.not_found(name))
+    }
+
+    fn find_subspace(&self, name: &Identifier) -> Result<&ModuleInterface>;
+
+    fn items(&self) -> &Scope;
+
+    fn not_found(&self, name: &Identifier) -> Error {
+        dbg!(self.name(), name);
+        let message = if self.items().is_empty() {
+            format!("item not found, {} is empty", self.name())
+        } else {
+            let exists = self
+                .items()
+                .keys()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("item not found, but the following exists: {}", exists)
+        };
+
+        Error::new(diagnostic(message, name))
+    }
+}
+
+#[derive(Debug)]
+pub struct ItemInterface {
+    name: Identifier,
+
+    mangled: GlobalSymbol,
+
+    type_: Typed,
+}
+
+impl ItemInterface {
+    pub fn new(name: Identifier, mangled: GlobalSymbol, type_: Typed) -> Self {
+        Self {
+            name,
+            mangled,
+            type_,
+        }
+    }
+}
+
+impl Named for ItemInterface {
+    fn id(&self) -> &Identifier {
+        &self.name
+    }
+}
+
+impl Item for ItemInterface {
+    fn mangled(&self) -> GlobalSymbol {
+        self.mangled
+    }
+
+    fn type_(&self) -> &Typed {
+        &self.type_
+    }
 }
 
 #[derive(Debug)]
@@ -28,9 +154,6 @@ pub struct StructInterface {
 
     /// Attributes
     items: Scope,
-
-    /// All associated members like static constants and methods.
-    associated: Scope,
 }
 
 impl StructInterface {
@@ -38,67 +161,32 @@ impl StructInterface {
         Self {
             name,
             items: Scope::new(),
-            associated: Scope::new(),
         }
     }
 
-    pub fn declare_item(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
-        self.items
-            .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
-            .map_or(Ok(()), |def| {
-                error(
-                    diagnostic("field already exists", name)
-                        .with_label(label("variable was already declared here", &def)),
-                )
-            })
-    }
-
-    pub fn find_item(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.items.get(&name.symbol()).ok_or_else(|| {
-            let message = if self.items.is_empty() {
-                "item not found, struct is empty"
-            } else {
-                let exists = self
-                    .items
-                    .keys()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                &format!("item not found, but the following exists: {}", exists)
-            };
-
-            Error::new(diagnostic(message, name))
+    pub fn declare_item(&mut self, item: ItemInterface) -> Result<()> {
+        let definition = item.source();
+        self.items.insert(item.name(), item).map_or(Ok(()), |def| {
+            error(
+                diagnostic("field already exists", definition)
+                    .with_label(label("variable was already declared here", def.source())),
+            )
         })
     }
+}
 
-    pub fn declare_associated(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
-        self.associated
-            .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
-            .map_or(Ok(()), |def| {
-                error(
-                    diagnostic("field already exists", name)
-                        .with_label(label("variable was already declared here", &def)),
-                )
-            })
-    }
-
-    pub fn find_associated(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.associated
-            .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("association not found", name)))
-    }
-
-    pub fn name(&self) -> &Identifier {
+impl Named for StructInterface {
+    fn id(&self) -> &Identifier {
         &self.name
     }
 }
 
 impl Namespace for StructInterface {
-    fn find_symbol(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.find_associated(name)
+    fn items(&self) -> &Scope {
+        &self.items
     }
 
-    fn find_subspace(&self, name: &Identifier) -> Result<&dyn Namespace> {
+    fn find_subspace(&self, name: &Identifier) -> Result<&ModuleInterface> {
         error(
             diagnostic("structs can not contain namespaces", name).with_label(label(
                 format!("when trying to access struct {}", self.name),
@@ -108,98 +196,85 @@ impl Namespace for StructInterface {
     }
 }
 
-impl Location for StructInterface {
-    fn source(&self) -> Source {
-        self.name.source()
-    }
-}
-
 #[derive(Debug)]
 pub struct ModuleInterface {
     /// The name of this module.
     name: Identifier,
 
-    /// Available submodules.
-    modules: HashMap<GlobalSymbol, Arc<ModuleInterface>>,
+    mangled: String,
 
-    /// Declared structs.
-    structs: HashMap<GlobalSymbol, StructInterface>,
+    /// Available submodules.
+    subspaces: HashMap<GlobalSymbol, Arc<ModuleInterface>>,
 
     /// Associated types, functions and variables.
-    associated: Scope,
+    items: Scope,
+
+    ast: Mutex<Option<TypedAst>>,
 }
 
 impl ModuleInterface {
-    pub fn new(name: Identifier) -> Self {
+    pub fn new(name: Identifier, mangled: String) -> Self {
         Self {
             name,
-            modules: HashMap::new(),
-            structs: HashMap::new(),
-            associated: Scope::new(),
+            mangled,
+            subspaces: HashMap::new(),
+            items: Scope::new(),
+            ast: Mutex::new(None),
         }
     }
 
-    pub fn declare_module(&mut self, module: Arc<ModuleInterface>) -> Result<()> {
-        self.modules
-            .insert(module.as_ref().name().symbol(), module)
+    pub(crate) fn declare_subspace(&mut self, module: Arc<ModuleInterface>) -> Result<()> {
+        self.subspaces
+            .insert(module.as_ref().name(), module)
             .map_or(Ok(()), |d| {
-                error(diagnostic("struct already exists", d.name()))
+                error(diagnostic("struct already exists", d.source()))
             })
     }
 
-    pub fn find_module(&self, name: &Identifier) -> Result<&Arc<ModuleInterface>> {
-        self.modules
-            .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("module not found", name)))
+    pub(crate) fn declare_item(&mut self, item: ItemInterface) -> Result<()> {
+        let definition = item.source();
+        self.items.insert(item.name(), item).map_or(Ok(()), |def| {
+            error(
+                diagnostic("name already exists", definition)
+                    .with_label(label("name was already declared here", def.source())),
+            )
+        })
     }
 
-    pub fn declare_struct(&mut self, struct_: StructInterface) -> Result<()> {
-        self.structs
-            .insert(struct_.name().symbol(), struct_)
-            .map_or(Ok(()), |d| error(diagnostic("struct already exists", &d)))
+    pub fn ast(&self) -> &Mutex<Option<TypedAst>> {
+        &self.ast
     }
+}
 
-    pub fn find_struct(&self, name: &Identifier) -> Result<&StructInterface> {
-        self.structs
-            .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("struct not found", name)))
-    }
-
-    pub fn declare_associated(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
-        self.associated
-            .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
-            .map_or(Ok(()), |def| {
-                error(
-                    diagnostic("name already exists", name)
-                        .with_label(label("name was already declared here", &def)),
-                )
-            })
-    }
-
-    pub fn find_associated(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.associated
-            .get(&name.symbol())
-            .ok_or_else(|| Error::new(diagnostic("association not found", name)))
-    }
-
-    pub fn name(&self) -> &Identifier {
+impl Named for ModuleInterface {
+    fn id(&self) -> &Identifier {
         &self.name
     }
 }
 
 impl Namespace for ModuleInterface {
-    fn find_symbol(&self, name: &Identifier) -> Result<&TypeDefinition> {
-        self.find_associated(name)
+    fn items(&self) -> &Scope {
+        &self.items
     }
 
-    fn find_subspace(&self, name: &Identifier) -> Result<&dyn Namespace> {
-        if let Some(module) = self.modules.get(&name.symbol()) {
-            return Ok(module.as_ref() as &dyn Namespace);
+    fn find_subspace(&self, name: &Identifier) -> Result<&ModuleInterface> {
+        if let Some(module) = self.subspaces.get(&name.symbol()) {
+            return Ok(module.as_ref());
         }
-        if let Some(struct_) = self.structs.get(&name.symbol()) {
-            return Ok(struct_ as &dyn Namespace);
-        }
-        error(diagnostic("name not found", name))
+
+        let message = if self.items().is_empty() {
+            format!("module not found, {} is empty", self.name())
+        } else {
+            let exists = self
+                .subspaces
+                .keys()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("module not found, but the following exists: {}", exists)
+        };
+
+        error(diagnostic(message, name))
     }
 }
 
@@ -227,11 +302,11 @@ impl Environment {
         }
     }
 
-    pub fn begin_scope(&mut self, scope: Scope) {
+    pub(crate) fn begin_scope(&mut self, scope: Scope) {
         self.scopes.push(scope);
     }
 
-    pub fn end_scope(&mut self) {
+    pub(crate) fn end_scope(&mut self) {
         self.scopes
             .pop()
             .expect("same number of open scopes as closed scopes");
@@ -249,51 +324,35 @@ impl Environment {
         Arc::<ModuleInterface>::get_mut(&mut self.module).expect("No shared value")
     }
 
-    /*
-    pub(crate) fn find_struct(&self, name: &GlobalSymbol) -> Option<&StructInterface> {
-        self.module().find_struct(name)
-    }
-    */
-
-    pub(crate) fn declare_var(&mut self, name: &Identifier, type_: Typed) -> Result<()> {
+    pub(crate) fn declare_var(&mut self, name: Identifier, type_: Typed) -> Result<()> {
+        let definition = name.source();
+        let mangled = name.symbol();
         self.scope_mut()
-            .insert(name.symbol(), TypeDefinition::new(type_, name.source()))
+            .insert(name.symbol(), ItemInterface::new(name, mangled, type_))
             .map_or(Ok(()), |def| {
                 error(
-                    diagnostic("variable already exists", name)
-                        .with_label(label("variable was already declared here", &def)),
+                    diagnostic("variable already exists", definition)
+                        .with_label(label("variable was already declared here", def.source())),
                 )
             })
     }
 
-    pub(crate) fn find_struct(&self, path: &Path) -> Result<&StructInterface> {
+    pub fn find_item(&self, path: &Path) -> Result<&ItemInterface> {
         if path.is_qualified() {
-            let mut space = self.module();
-            for name in path.subspaces() {
-                space = space.find_module(name)?;
-            }
-            space.find_struct(path.name())
-        } else {
-            self.module().find_struct(path.name())
-        }
-    }
-
-    pub(crate) fn find_symbol(&self, path: &Path) -> Result<&TypeDefinition> {
-        if path.is_qualified() {
-            let mut space = self.module() as &dyn Namespace;
+            let mut space = self.module() as &ModuleInterface;
             for name in path.subspaces() {
                 space = space.find_subspace(name)?;
             }
-            space.find_symbol(path.name())
+            space.find_item(path.name())
         } else {
-            self.module().find_symbol(path.name())
+            self.module().find_item(path.name())
         }
     }
 
     pub(crate) fn find_type(&self, ast_type: &AstType) -> Result<Typed> {
         match ast_type {
             AstType::Primitive(primitive) => Ok(Typed::new(Type::Primitive(*primitive))),
-            AstType::Named { name } => Ok(self.find_symbol(&name)?.kind().clone()),
+            AstType::Named { name } => Ok(self.find_item(name)?.type_().clone()),
             AstType::Fn { arguments, return_ } => {
                 let arguments = arguments
                     .iter()
@@ -316,13 +375,13 @@ impl Environment {
         }
     }
 
-    pub(crate) fn find_var(&self, path: &Path) -> Result<&TypeDefinition> {
+    pub(crate) fn find_var(&self, path: &Path) -> Result<&ItemInterface> {
         if path.is_qualified() {
-            let mut space = self.module() as &dyn Namespace;
+            let mut space = self.module() as &ModuleInterface;
             for name in path.subspaces() {
                 space = space.find_subspace(name)?;
             }
-            space.find_symbol(path.name())
+            space.find_item(path.name())
         } else {
             for scope in self.scopes.iter().rev() {
                 if let Some(value) = scope.get(&path.name().symbol()) {
@@ -330,7 +389,9 @@ impl Environment {
                 }
             }
 
-            self.module().find_symbol(path.name())
+            dbg!(&self.scopes);
+
+            self.module().find_item(path.name())
         }
     }
 
@@ -344,6 +405,13 @@ impl Environment {
 
     pub fn set_return_type(&mut self, type_: Typed) {
         self.return_type = type_;
+    }
+
+    pub fn main_func(&self) -> Option<GlobalSymbol> {
+        self.module()
+            .items
+            .get(&static_symbol!("main"))
+            .map(|main| main.mangled())
     }
 }
 

@@ -367,12 +367,7 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
                     None => Ok(self.context.i8_type().const_zero().as_basic_value_enum()),
                 }
             }
-            None => Err(format!(
-                "Unknown function {} inside {}",
-                path.name(),
-                self.module.get_name().display()
-            )
-            .into()),
+            None => Err(format!("Unknown function {}", path.name()).into()),
         }
     }
 

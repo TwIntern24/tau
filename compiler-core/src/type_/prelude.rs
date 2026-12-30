@@ -29,6 +29,10 @@ pub fn i8() -> Typed {
     primitive(Primitive::I8)
 }
 
+pub fn i32() -> Typed {
+    primitive(Primitive::I32)
+}
+
 pub fn usize() -> Typed {
     primitive(Primitive::USize)
 }

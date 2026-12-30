@@ -1,7 +1,7 @@
 use crate::{
     ast::{
         Location, Unfold, ast_type::AstTypeDecl, expression::Expr, identifier::Identifier,
-        statement::Stmt,
+        path::Path, statement::Stmt,
     },
     lexer::Source,
 };
@@ -122,7 +122,10 @@ impl<D, E> Location for Decl<D, E> {
 /// Every declaration is either a import, struct, function or constant.
 #[derive(PartialEq, Debug)]
 pub enum DeclKind<D, E> {
-    Import(Vec<Identifier>),
+    Import(Path),
+    Module {
+        name: Identifier,
+    },
     Struct(StructDecl<D>),
     Func(FuncDecl<D, E>),
     Const {
@@ -139,7 +142,8 @@ pub trait DeclVisitor<'a> {
 
     fn visit_decl(&mut self, decl: &'a Decl<Self::DeclType, Self::ExprType>) -> Self::Output {
         match decl.kind() {
-            DeclKind::Import(name) => self.visit_import(name, decl.source()),
+            DeclKind::Import(path) => self.visit_import(path, decl.source()),
+            DeclKind::Module { name } => self.visit_module(name, decl.source()),
             DeclKind::Struct(structure) => self.visit_struct(structure, decl.source()),
             DeclKind::Func(function) => self.visit_function(function, decl.source()),
             DeclKind::Const {
@@ -150,7 +154,9 @@ pub trait DeclVisitor<'a> {
         }
     }
 
-    fn visit_import(&mut self, path: &'a [Identifier], source: Source) -> Self::Output;
+    fn visit_import(&mut self, path: &'a Path, source: Source) -> Self::Output;
+
+    fn visit_module(&mut self, name: &'a Identifier, source: Source) -> Self::Output;
 
     fn visit_struct(
         &mut self,
@@ -182,6 +188,7 @@ pub trait DeclFolder {
         let (kind, source) = (decl.kind, decl.source);
         match kind {
             DeclKind::Import(name) => self.fold_import(name, source),
+            DeclKind::Module { name } => self.fold_module(name, source),
             DeclKind::Struct(structure) => self.fold_struct(structure, source),
             DeclKind::Func(function) => self.fold_function(function, source),
             DeclKind::Const {
@@ -192,7 +199,9 @@ pub trait DeclFolder {
         }
     }
 
-    fn fold_import(&mut self, path: Vec<Identifier>, source: Source) -> Self::Output;
+    fn fold_import(&mut self, path: Path, source: Source) -> Self::Output;
+
+    fn fold_module(&mut self, name: Identifier, source: Source) -> Self::Output;
 
     fn fold_struct(&mut self, struct_: StructDecl<Self::DeclType>, source: Source) -> Self::Output;
 

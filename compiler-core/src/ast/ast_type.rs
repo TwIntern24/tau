@@ -1,6 +1,6 @@
 use crate::{
     Source,
-    ast::{Location, Unfold, identifier::Path},
+    ast::{Location, Unfold, path::Path},
     type_::{Untyped, primitive::Primitive},
 };
 use std::boxed::Box;

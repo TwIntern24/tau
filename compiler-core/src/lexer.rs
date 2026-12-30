@@ -44,9 +44,12 @@ impl<'a> Lexer<'a> {
     /// terminated or a float literal contained two dots.
     fn scan_token(&mut self) -> Result<Token> {
         self.skip_space();
-        self.start = self.end;
-        let c = match self.advance() {
-            Some(c) => c,
+        let c = match self.chars.next() {
+            Some((index, ch)) => {
+                self.start = index;
+                self.end = index;
+                ch
+            }
             None => return Ok(Token::new(TokenType::Eof, self.source())),
         };
         let token_type = match c {
@@ -173,7 +176,8 @@ impl<'a> Lexer<'a> {
 
         let text = self.view();
         match text {
-            "import" => TokenType::Import,
+            "use" => TokenType::Import,
+            "mod" => TokenType::Module,
             "struct" => TokenType::Struct,
             "io" => TokenType::Io,
             "in" => TokenType::In,
@@ -319,7 +323,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn view(&self) -> &str {
-        &self.source[self.start + 1..self.end + 1]
+        &self.source[self.start..self.end + 1]
     }
 }
 
@@ -337,6 +341,6 @@ impl<'a> Iterator for Lexer<'a> {
 
 impl<'a> Location for Lexer<'a> {
     fn source(&self) -> Source {
-        Source::new(self.file_id, self.start + 1..self.end + 1)
+        Source::new(self.file_id, self.start..self.end + 1)
     }
 }

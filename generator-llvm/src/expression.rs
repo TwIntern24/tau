@@ -8,8 +8,9 @@ use tau_core::{
         Unfold,
         expression::{Expr, ExprFolder, ExprKind},
         fold_vec,
-        identifier::{Identifier, Path},
+        identifier::Identifier,
         origin::{BinaryOp, Literal, Origin, UnaryOp},
+        path::Path,
         prelude::access_struct,
     },
     error::DynResult,
@@ -351,11 +352,9 @@ impl<'a, 'ctx> ExprFolder for LlvmCodeGen<'a, 'ctx> {
     ) -> Self::Output {
         match self.get_function(path.name().symbol().as_str()) {
             Some(fun) => {
-                let arguments: Vec<BasicMetadataValueEnum> =
-                    fold_vec(arguments, |argument| self.fold_expr(argument))?
-                        .into_iter()
-                        .map(|val| val.into())
-                        .collect();
+                let arguments: Vec<BasicMetadataValueEnum> = fold_vec(arguments, |argument| {
+                    self.fold_expr(argument).map(|val| val.into())
+                })?;
                 match self
                     .builder
                     .build_call(fun, arguments.as_slice(), "tmp")

@@ -9,6 +9,7 @@ use tau_core::{
         declaration::{DeclVisitor, FuncDecl, StructDecl},
         expression::Expr,
         identifier::Identifier,
+        path::Path,
     },
     error::DynResult,
     lexer::Source,
@@ -46,13 +47,17 @@ impl DeclVisitor<'_> for CHeaderGenerator {
     type ExprType = Typed;
     type Output = CSourceCode;
 
-    fn visit_import(&mut self, path: &[Identifier], _: Source) -> CSourceCode {
+    fn visit_import(&mut self, path: &Path, _: Source) -> CSourceCode {
         let path = path
             .iter()
             .map(|x| format!("{x}"))
             .collect::<Vec<String>>()
             .join("/");
         CSourceCode::from(format!("#include <{path}.hpp>"))
+    }
+
+    fn visit_module(&mut self, _: &Identifier, _: Source) -> Self::Output {
+        CSourceCode::default()
     }
 
     fn visit_struct(&mut self, structure: &StructDecl<Self::DeclType>, _: Source) -> CSourceCode {
